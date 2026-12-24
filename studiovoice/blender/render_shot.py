@@ -85,7 +85,7 @@ def ink_lines(objects, width):
         e.inputs[0].default_value = (.022, .016, .022, 1)
         L.new(g.outputs["Backfacing"], x.inputs[0]); L.new(e.outputs[0], x.inputs[1]); L.new(t.outputs[0], x.inputs[2])
         L.new(x.outputs[0], next(n for n in N if n.type == "OUTPUT_MATERIAL").inputs[0])
-    skip = ("ground", "grass", "crown", "fronds", "rain", "sky card", "foam", "path", "sea", "snow", "dust", "embers", "artwork", "eye")
+    skip = ("ground", "grass", "crown", "fronds", "rain", "sky card", "foam", "path", "sea", "snow", "dust", "embers", "artwork", "eye", "shadow")
     for o in objects:
         if o.type != "MESH" or any(q in o.name for q in skip) or not o.data.materials or not o.data.polygons:
             continue
@@ -125,7 +125,10 @@ def configure(spec):
     r.resolution_x, r.resolution_y, r.resolution_percentage = spec["width"], spec["height"], 100
     r.fps = spec["fps"]; r.use_motion_blur = look == "realistic"; r.motion_blur_shutter = .5
     r.image_settings.file_format = "PNG"; r.image_settings.color_mode = "RGB"; r.image_settings.color_depth = "8"; r.image_settings.compression = 15
-    r.film_transparent = False; r.use_overwrite = False; r.use_placeholder = False
+    r.film_transparent = bool(spec.get("cutout"))
+    if spec.get("cutout"):
+        r.image_settings.color_mode = "RGBA"
+    r.use_overwrite = False; r.use_placeholder = False
     vs = sc.view_settings
     if look == "2d":
         vs.view_transform = "Standard"; c.transparent_max_bounces = 32
@@ -143,11 +146,14 @@ def build(spec):
     F = int(math.ceil(seconds * fps)) + 1
     build_set, interior, _ = LOCATIONS[spec["location"]]
     k = Kit(look, B.seed_of("set", spec.get("set_seed", spec["location"])))
-    build_set(k, tod, spec.get("weather", ""))
+    if spec.get("cutout"):                                  # actors alone on a transparent layer, for the 2.5D look
+        interior = True; floor = k.plane("shadow", (0, 0, 0), (14, 14), k.m("shadow", (.5, .5, .5), 1)); floor.is_shadow_catcher = True
+    else:
+        build_set(k, tod, spec.get("weather", ""))
     if interior:
         w = sc.world; w.use_nodes = True
         bg = next(n for n in w.node_tree.nodes if n.type == "BACKGROUND"); bg.inputs[0].default_value = (.55, .62, .75, 1)
-        bg.inputs[1].default_value = {"DAY": .30, "MORNING": .22, "EVENING": .14, "NIGHT": .06}[tod]
+        bg.inputs[1].default_value = {"DAY": .30, "MORNING": .22, "EVENING": .14, "NIGHT": .06}[tod] * (2.6 if spec.get("cutout") else 1)
     if spec.get("artwork"):
         backdrop(k, spec["artwork"], interior)
     cast = spec["cast"][:6]
@@ -184,11 +190,11 @@ def build(spec):
         rain(k, F, fps, 3)
     if "snow" in wx and not interior:
         particles(k, F, fps, 4, "snow")
-    if "fire" in wx:
+    if "fire" in wx and not spec.get("cutout"):
         particles(k, F, fps, 5, "embers")
-    if look == "realistic" and interior and tod in ("DAY", "MORNING", "EVENING"):
+    if look == "realistic" and interior and not spec.get("cutout") and tod in ("DAY", "MORNING", "EVENING"):
         particles(k, F, fps, 6, "dust")
-    if "fog" in wx and look != "2d":
+    if "fog" in wx and look != "2d" and not spec.get("cutout"):
         fog(k, .035, interior)
     configure(spec)
     sc.frame_start, sc.frame_end = 1, max(1, int(round(seconds * fps)))

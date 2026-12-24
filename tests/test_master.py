@@ -61,6 +61,18 @@ def test_multiplane_reveals_artwork_or_refuses(tmp_path):
         M.frames({**base, "width": 8000, "height": 4500}, tmp_path / "z", lambda k: art)
 
 
+def test_character_pictures_are_separated_cleanly_or_refused(tmp_path):
+    """The old automatic cut-out kept slabs of wall around the actor and removed her lips."""
+    import cv2
+
+    from studiovoice.engines import multiplane as M
+    im = np.full((600, 400, 3), (200, 210, 205), np.uint8); cv2.ellipse(im, (200, 150), (70, 90), 0, 0, 360, (90, 120, 180), -1); cv2.rectangle(im, (90, 230), (310, 600), (40, 40, 190), -1); cv2.ellipse(im, (200, 190), (22, 9), 0, 0, 360, (200, 210, 205), -1)
+    f = tmp_path / "plain.png"; cv2.imwrite(str(f), im); a = M.cutout(f); y0 = 60; assert a.shape[1] < 235 and M.cropped(a) and a[190 - y0, a.shape[1] // 2, 3] > 250        # the backdrop-coloured mouth stays
+    rng = np.random.default_rng(1); busy = cv2.resize(rng.integers(0, 255, (12, 8, 3), np.uint8), (400, 600)); busy[230:, 90:310] = (40, 40, 190); cv2.imwrite(str(f), busy)
+    with pytest.raises(M.ArtworkError, match="busy background"):
+        M.cutout(f)
+
+
 def test_ai_provider_contract(tmp_path):
     import json
 

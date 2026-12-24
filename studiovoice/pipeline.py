@@ -397,10 +397,21 @@ def line_map(snap, clip, shot):
 def with_figures(spec, snap, scene):
     spec["artwork_key"] = scene["artwork"]; ch = {x["name"]: x for x in snap["characters"]}
     for x in spec["cast"]:
-        ref = next((r for r in ch[x["name"]].get("references", []) if r.get("canonical")), None) or next(iter(ch[x["name"]].get("references", [])), None)
+        own = [r for r in ch[x["name"]].get("references", []) if ((db().get("media", r.get("media") or "-") or {}).get("meta") or {}).get("role") == "upload"]       # casting portraits are not figures
+        ref = next((r for r in own if r.get("canonical")), None) or next(iter(own), None)
         if ref:
             x["figure_key"] = ref["key"]
     return spec
+
+
+def artwork_frames(spec, folder, resolve, on_frame=lambda a, b: None, cancelled=lambda: False) -> int:
+    """2.5D: act the built-in cast on a transparent layer, then film the artwork, the cast and any uploaded figures."""
+    acted = [x for x in spec["cast"] if not x.get("figure_key")]; flat = {**spec, "cast": [x for x in spec["cast"] if x.get("figure_key")]}
+    if acted:
+        layer = {k: v for k, v in spec.items() if k != "artwork_key"}; names = [x["name"] for x in acted]
+        layer.update(cast=acted, cutout=True, shot={**spec["shot"], "cast": names, **{k: spec["shot"].get(k) if spec["shot"].get(k) in names else None for k in ("subject", "over")}}); layer["shot"] = {k: v for k, v in layer["shot"].items() if v is not None}
+        flat["actors_dir"] = str(folder / "actors"); blender3d.render(layer, folder / "actors", resolve, on_frame, cancelled)
+    return multiplane.frames(flat, folder, resolve, on_frame, cancelled)
 
 
 def do_shots(c: Ctx):
@@ -410,11 +421,11 @@ def do_shots(c: Ctx):
         return ai_shot(c, scene, shot, clip, out, lines, secs)
     spec = blender3d.build_spec(snap, scene, shot, "2d" if kind == "2d" else "realistic", w, h, out["aspect"], fps, P.samples(prof, kind), secs, lines); ver = blender3d.VERSION
     if kind == "artwork":
-        spec = with_figures(spec, snap, scene); ver = multiplane.VERSION
+        spec = with_figures(spec, snap, scene); ver = f"{multiplane.VERSION}.{blender3d.VERSION}"
     key = digest("shot", kind, ver, spec); rec = f"cache/shots/{key}.mp4"
     if not (db().get("cache", key) and blobs().exists(rec)):
         folder = settings().data_dir / "work" / "shots" / key; t = time.time(); before = len(list(folder.glob("f*.png"))) if folder.exists() else 0
-        n = (multiplane.frames if kind == "artwork" else blender3d.render)(spec, folder, c.fetch, c.progress, c.cancelled); took = time.time() - t
+        n = (artwork_frames if kind == "artwork" else blender3d.render)(spec, folder, c.fetch, c.progress, c.cancelled); took = time.time() - t
         f = c.work / "shot.mp4"; MD.frames_to_mezzanine(folder, fps, f, n); blobs().put(rec, f); db().put("cache", key, {"id": key, "kind": "shot", "key": rec, "fps": fps, "frames": n, "native": True, "seconds": round(took, 1), "created": now()}); shutil.rmtree(folder, ignore_errors=True)
         if n - before > 20:
             calibrate(look, took / (n - before), w * h / 1e6, spec["samples"] if kind != "artwork" else 1)
@@ -628,7 +639,7 @@ def do_voice_track(c: Ctx):
 
 def still_frames(c, spec, out_name, w, h):
     folder = c.work / "still"; f = spec.pop("frames", [1])[0]; spec["frames"] = [f]
-    (multiplane.frames if spec["look"] == "artwork" else blender3d.render)(spec, folder, c.fetch, c.progress, c.cancelled); return folder / f"f{f:06d}.png"
+    (artwork_frames if spec["look"] == "artwork" else blender3d.render)(spec, folder, c.fetch, c.progress, c.cancelled); return folder / f"f{f:06d}.png"
 
 
 def do_preview(c: Ctx):
@@ -648,7 +659,7 @@ def do_preview(c: Ctx):
 def do_still(c: Ctx):
     snap = c.snap; o = snap["options"]; scene, shot = c.shot(o["shot"]); out = snap["profile"]["outputs"][0]; look = o["look"] if o["look"] != "ai" else "realistic"; k = "2d" if look == "2d" else "realistic"; spec = blender3d.build_spec(snap, scene, shot, k, out["width"], out["height"], out["aspect"], 24, {"draft": 16, "standard": 64, "final": 192}[snap["profile"]["quality"]] if k != "2d" else 16, shot["seconds"], {}); spec["frames"] = [max(1, min(int(shot["seconds"] * 24), int(float(o.get("at", .5)) * shot["seconds"] * 24)))]
     if look == "artwork":
-        spec = with_figures(spec, snap, scene); f0 = spec.pop("frames")[0]; spec["seconds"] = 1 / 24; folder = c.work / "still"; multiplane.frames(spec, folder, c.fetch); png = folder / "f000001.png"; _ = f0
+        spec = with_figures(spec, snap, scene); folder = c.work / "still"; artwork_frames(spec, folder, c.fetch); png = folder / f"f{spec['frames'][0]:06d}.png"
     else:
         png = still_frames(c, spec, "still", out["width"], out["height"])
     fmt = o.get("format", "png"); f = c.work / f"still.{fmt}"; looks = P.grade_filter(snap["edit"].get("grade", "none"), snap["edit"].get("adjust")); MD.run([*MD.FF, "-i", png, *(["-vf", ",".join(looks) + ",format=rgb24"] if looks else []), *(["-q:v", "2"] if fmt == "jpg" else []), f]); v = MD.probe(f)["streams"][0]

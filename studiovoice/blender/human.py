@@ -303,7 +303,7 @@ class Actor:
         for k in tracks:
             if k.startswith("v_"):
                 tracks[k] = tracks[k] / over
-        talking = np.clip(np.convolve(np.clip(total, 0, 1), np.ones(9) / 9, "same") * 1.5, 0, 1)
+        talking = np.clip(np.convolve(np.clip(total, 0, 1), np.ones(9) / 9, "full")[4:4 + F] * 1.5, 0, 1)
         emo, amount = act.get("emotion", "neutral"), float(act.get("intensity", .7))
         if "e_" + emo in tracks:
             ease = np.clip(t / .45 + .55, 0, 1)

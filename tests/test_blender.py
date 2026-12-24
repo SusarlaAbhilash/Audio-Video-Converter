@@ -8,6 +8,8 @@ import cv2
 import numpy as np
 import pytest
 
+from studiovoice.engines import blender3d
+
 from studiovoice.blender import body as B
 from tests.conftest import ROOT
 
@@ -54,3 +56,10 @@ def test_feet_stay_on_the_floor():
 def test_every_clip_fits_any_length():
     for clip in B.clip_index()["clips"]:
         q, r = B.sample_clip(clip, 31.5, 24, 5); assert len(q) == len(r) == 757 and not np.isnan(q).any()
+
+
+def test_actors_on_a_transparent_layer(tmp_path):
+    """2.5D films the built-in cast over the owner's artwork, so the layer must be clear around them."""
+    import cv2
+    s = {"look": "realistic", "location": "street", "time": "DAY", "cutout": True, "cast": [{"id": "n", "name": "N", "gender": "female", "age": 26, "outfit": "saree", "act": {"clip": "idle"}}], "shot": {"size": "full", "subject": "N", "cast": ["N"]}, "seconds": .2, "fps": 24, "width": 256, "height": 144, "aspect": 16 / 9, "samples": 2, "frames": [2]}
+    blender3d.render(s, tmp_path, lambda k: k); a = cv2.imread(str(tmp_path / "f000002.png"), cv2.IMREAD_UNCHANGED); assert a.shape[2] == 4 and a[5, 5, 3] == 0 and .02 < (a[..., 3] > 200).mean() < .5

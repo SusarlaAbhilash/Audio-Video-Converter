@@ -55,7 +55,7 @@ def fakes(monkeypatch):
             calls["fail"]["*"] = left - 1; raise blender3d.RenderError("Blender stopped: injected")
         folder.mkdir(parents=True, exist_ok=True); total = spec.get("frames") or range(1, max(1, round(spec["seconds"] * spec["fps"])) + 1); im = np.zeros((spec["height"], spec["width"], 3), np.uint8); im[:] = [(who * 7) % 200 + 40, (who * 13) % 200 + 40, (who * 29) % 200 + 40]
         for f in total:
-            k = im.copy(); x = int((f * 3) % max(4, spec["width"] - 6)); k[4:12, x:x + 6] = 255; cv2.imwrite(str(folder / f"f{f:06d}.png"), k, [cv2.IMWRITE_PNG_COMPRESSION, 1])
+            k = im.copy(); x = int((f * 3) % max(4, spec["width"] - 6)); k[4:12, x:x + 6] = 255; k = np.dstack([k, np.where(k.max(2) == 255, 255, 0).astype(np.uint8)]) if spec.get("cutout") else k; cv2.imwrite(str(folder / f"f{f:06d}.png"), k, [cv2.IMWRITE_PNG_COMPRESSION, 1])
         return len(total)
     monkeypatch.setattr(V, "speak", speak); monkeypatch.setattr(blender3d, "render", render); monkeypatch.setattr(align, "visemes", lambda *a: [[.1, .3, "AA", 1.0]]); monkeypatch.setattr(V.Kokoro, "directory", staticmethod(lambda: Path("/")))
     return calls

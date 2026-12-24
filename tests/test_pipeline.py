@@ -68,6 +68,68 @@ def test_shots_are_as_long_as_the_performance(client, fakes, drain):
             assert l["at"] + l["seconds"] <= c["frames"] / pl["fps"]
 
 
+def _film(client, drain, p, **part):
+    """Change one page's settings, make the film, and measure its stems (5.1 power per channel) and picture."""
+    import subprocess
+
+    import numpy as np
+
+    from studiovoice.pipeline import blobs
+    r = client.put(f"/api/projects/{p['id']}", json=part); assert r.status_code == 200, r.text; j = go(client, p, stems=True, quality="draft"); drain(); d = client.get(f"/api/jobs/{j}").json(); assert d["status"] == "done", d["error"]
+    m = [x for x in client.get(f"/api/projects/{p['id']}/media").json() if x["meta"].get("job") == j]; stems = {}
+    for x in m:
+        if x["kind"] == "audio":
+            f = blobs().path(x["key"]); a = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-i", str(f), "-f", "f32le", "-"], capture_output=True, check=True).stdout, np.float32).reshape(-1, 6)
+            stems[next(k for k in ("dialogue", "music", "effects") if k in x["name"] or k in x["meta"].get("label", "").lower())] = a
+    f = blobs().path(next(x for x in m if x["kind"] == "video")["key"]); px = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-ss", "1", "-i", str(f), "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], capture_output=True, check=True).stdout, np.uint8).reshape(-1, 3).astype(float)
+    return stems, px
+
+
+def test_sound_and_colour_settings_change_the_finished_film(client, fakes, drain):
+    import numpy as np
+    p = ready(client, edit={"opening_title": ""}); base = client.get(f"/api/projects/{p['id']}").json()["sound"]; rms = lambda a: float(np.sqrt((a.astype(float) ** 2).mean()))
+    a, pa = _film(client, drain, p)
+    assert rms(a["music"]) > 1e-4 and rms(a["effects"]) > 1e-4 and rms(a["dialogue"]) > 1e-3
+    b, pb = _film(client, drain, p, sound={**base, "music": False, "ambience": False, "foley": False, "cues": [{"source": "builtin:thunder", "name": "Thunder", "bus": "effects", "start": .5, "gain": -6, "azimuth": 110}]}, edit={"opening_title": "", "adjust": {"exposure": .6, "saturation": -1}})
+    assert rms(b["music"]) < 1e-6; ch = [rms(b["effects"][:, i]) for i in range(6)]; assert ch[5] > 5 * max(ch[0], ch[1], ch[4], 1e-9)       # only the placed sound is left, in the right surround
+    assert pb.mean() > pa.mean() + 8 and np.ptp(pb, axis=1).mean() < .35 * np.ptp(pa, axis=1).mean()                                           # brighter, and drained of colour
+    c, _ = _film(client, drain, p, sound={**base, "music_gain": 10, "dialogue_gain": -10}); assert rms(c["music"]) / rms(c["dialogue"]) > 4 * rms(a["music"]) / rms(a["dialogue"])
+
+
+def test_ai_cinema_film_with_a_stand_in_provider(client, fakes, drain, monkeypatch, tmp_path):
+    """The whole AI path except the paid model: key frames, polling, download, frame-rate and shape conforming, spending limit."""
+    import subprocess
+
+    import httpx
+
+    from studiovoice.engines import ai
+    p = ready(client, edit={"opening_title": ""}); body = {"kind": "movie", "options": {"look": "ai", "quality": "draft", "aspects": ["2.39"]}}
+    assert client.post(f"/api/projects/{p['id']}/jobs", json=body).status_code >= 400                                     # no key yet
+    client.put("/api/settings/keys/ai_video", json={"value": "not-a-real-key"}); client.put("/api/settings", json={"ai_budget_usd": .1}); r = client.post(f"/api/projects/{p['id']}/jobs", json=body); assert r.status_code >= 400 and "monthly limit" in r.text
+    client.put("/api/settings", json={"ai_budget_usd": 50}); clip = tmp_path / "m.mp4"; subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1280x720:r=24:d=20", "-pix_fmt", "yuv420p", str(clip)], check=True); asked = []
+
+    def server(q):
+        if q.method == "POST":
+            asked.append(q); return httpx.Response(200, json={"status_url": "https://queue.fal.run/s", "response_url": "https://queue.fal.run/r"})
+        return httpx.Response(200, json={"status": "COMPLETED"}) if q.url.path == "/s" else httpx.Response(200, json={"video": {"url": "https://x.test/v.mp4"}}) if q.url.path == "/r" else httpx.Response(200, content=clip.read_bytes())
+    real = ai.generate; monkeypatch.setattr(ai, "generate", lambda *a: real(*a, client=httpx.Client(transport=httpx.MockTransport(server)), poll=0))
+    r = client.post(f"/api/projects/{p['id']}/jobs", json=body); assert r.status_code == 202, r.text; drain(); d = client.get(f"/api/jobs/{r.json()['id']}").json(); assert d["status"] == "done", d["error"]
+    v = [x for x in client.get(f"/api/projects/{p['id']}/media").json() if x["kind"] == "video"]; assert v and all(x["meta"]["qc"]["passed"] for x in v), [c for x in v for c in x["meta"]["qc"]["checks"] if not c["ok"]]
+    assert len(asked) >= p["storyboard"]["shot_count"] and client.get("/api/status").json()["ai_spent_usd"] > 0
+
+
+def test_film_from_uploaded_artwork(client, fakes, drain, tmp_path):
+    import cv2
+    import numpy as np
+    p = ready(client, edit={"opening_title": ""}); art = tmp_path / "art.png"; cv2.imwrite(str(art), np.random.default_rng(1).integers(0, 255, (900, 1500, 3), np.uint8)); body = {"kind": "movie", "options": {"look": "artwork", "quality": "draft", "aspects": ["1.43"]}}
+    r = client.post(f"/api/projects/{p['id']}/jobs", json=body); assert r.status_code >= 400 and "artwork" in r.text                         # refuses until every scene has a picture
+    m = client.post(f"/api/projects/{p['id']}/media", data={"kind": "image"}, files={"file": ("art.png", art.read_bytes(), "image/png")}).json()
+    for s in p["storyboard"]["scenes"]:
+        assert client.patch(f"/api/projects/{p['id']}/scenes/{s['id']}", json={"changes": {"artwork": m["key"]}}).status_code == 200
+    r = client.post(f"/api/projects/{p['id']}/jobs", json=body); assert r.status_code == 202, r.text; drain(); d = client.get(f"/api/jobs/{r.json()['id']}").json(); assert d["status"] == "done", d["error"]
+    v = [x for x in client.get(f"/api/projects/{p['id']}/media").json() if x["kind"] == "video"]; assert v and all(x["meta"]["qc"]["passed"] for x in v)
+
+
 def test_other_jobs(client, fakes, drain):
     p = ready(client); go2 = lambda k, **o: client.post(f"/api/projects/{p['id']}/jobs", json={"kind": k, "options": o}).json()["id"]; h = p["storyboard"]["scenes"][0]["shots"][0]["id"]; c = p["characters"][0]["id"]; js = [go2("audio", pause_ms=250), go2("previews"), go2("still", shot=h, aspects=["1.43"], resolution="1080p", format="jpg"), go2("portrait", character=c, count=3, vary=True)]; drain(); assert [client.get(f"/api/jobs/{j}").json()["status"] for j in js] == ["done"] * 4
     s = next(m for m in client.get(f"/api/projects/{p['id']}/media").json() if m["meta"].get("role") == "still"); assert (s["meta"]["width"], s["meta"]["height"]) == (1544, 1080); u = client.get(f"/api/projects/{p['id']}/previews").json(); assert len(u) == p["storyboard"]["shot_count"] and client.get(u[h]).headers["content-type"] == "image/jpeg"
