@@ -34,6 +34,21 @@ project deploys one. Cloud Run bills per second and drops to zero when idle.
 - Blender on an L4 should be many times faster than the CPU worker. **This has not been measured**:
   run one shot, then read the estimate on the Master page, which calibrates itself.
 
+## Reaching photoreal
+
+Checked 24 December 2026. Procedural 3D characters do not reach live-action quality, on any hardware. Film-grade digital
+people need scanned actors and artists. Current image and video models do reach it, but drift from shot to shot when used alone.
+StudioVoice therefore uses 3D for what it does well (camera, positions, screen shape) and models for surfaces and motion.
+
+| Step | Model on fal.ai | Listed price |
+|---|---|---|
+| Faces and frames | Nano Banana 3, up to 14 reference pictures | about $0.06 at 2K |
+| Speaking shots | MiniMax H3 Max Lip Sync: one picture plus a voice recording, 5 seconds or more | $0.08 a second at 768p, $0.16 at 1080p |
+| Other shots | LTX-2.5 Fast or Pro | $0.13 or $0.17 a second at 1080p |
+| Premium, both | Seedance 2.6 reference-to-video, accepts faces and voice recordings | about $0.51 a second at 720p, $1.25 at 1080p |
+
+Sources: fal.ai model pages for each model. Prices change, so the app keeps its own table in `studiovoice/engines/ai.py`.
+
 ## Licences of bundled material
 
 | Item | Licence | Where |

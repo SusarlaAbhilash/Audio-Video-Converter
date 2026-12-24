@@ -638,6 +638,22 @@ def field(k, tod, detail=""):
     place_tree(k, -14, 24, 8, 3.4); place_tree(k, 15, 18, 7, 3)
 
 
+def boat(k, x, y, rot, colour, name):
+    """Open wooden fishing boat with a painted gunwale and thwarts."""
+    n = 13; u = np.linspace(-1, 1, n); half = .72 * (1 - np.abs(u) ** 2.6) + .02; keel = .02 + .62 * np.abs(u) ** 3; rim = .72 + .42 * np.abs(u) ** 2.2; V, F = [], []
+    for i in range(n):
+        for side, up in ((-1, 1), (-.82, .45), (0, 0), (.82, .45), (1, 1)):
+            V.append((u[i] * 2.7, side * half[i], keel[i] + (rim[i] - keel[i]) * up))
+    for i in range(n - 1):
+        F += [(i * 5 + j, i * 5 + j + 1, i * 5 + j + 6, i * 5 + j + 5) for j in range(4)]
+    k.add("boat", V, F, k.m(name, colour, .6), loc=(x, y, -.10), rot=rot)
+    c, s = math.cos(rot), math.sin(rot); at = lambda p: (x + p[0] * c - p[1] * s, y + p[0] * s + p[1] * c, p[2] - .10)
+    for side in (-1, 1):
+        k.tube("gunwale", [at((u[i] * 2.7, side * half[i], rim[i])) for i in range(n)], .035, k.m("gunwale", (.55, .42, .22), .6))
+    for q in (-1.2, 0, 1.2):
+        k.box("thwart", at((q, 0, .58)), (.24, 1.1, .05), k.m("thwart", (.20, .14, .08), .8), .01, rot)
+
+
 def beach(k, tod, detail=""):
     sky(k, tod, .5)
     sand = k.tex("sand", (.50, .37, .22), (.60, .46, .29), 1.2, .95, bump=.45, bump_scale=9); ground(k, sand)
@@ -650,8 +666,24 @@ def beach(k, tod, detail=""):
         k.add("foam", np.concatenate([np.column_stack([xs, y + wob, np.full(120, .04)]), np.column_stack([xs, y + wob + t + .12 * np.sin(xs * 2.3), np.full(120, .045)])]), [(j, 120 + j, 121 + j, j + 1) for j in range(119)], foam)
     for x, y, h in ((-6.5, 5.5, 7), (-8.8, 8, 8), (7.4, 6.5, 7.6)):
         palm(k, x, y, h)
-    k.add("boat", [(-2.2, -.05, .75), (-1.7, -.5, .15), (1.7, -.5, .15), (2.3, 0, .85), (1.7, .5, .15), (-1.7, .5, .15), (-1.5, -.62, .62), (1.6, -.62, .62), (1.6, .62, .62), (-1.5, .62, .62)],
-          [(0, 1, 6), (1, 2, 7, 6), (2, 3, 7), (3, 4, 8), (4, 5, 9, 8), (5, 0, 9), (1, 5, 4, 2), (0, 5, 1), (2, 4, 3)], k.m("boat paint", (.05, .22, .34), .6), loc=(3.6, 7.2, -.16), rot=.5)
+    wet = k.tex("wet sand", (.20, .145, .09), (.27, .20, .13), 1.2, .16, bump=.08, bump_scale=6); k.plane("wet", (0, 10.6, .012), (300, 4.6), wet)
+    for i, (x, y, r, c) in enumerate(((3.6, 7.2, .5, (.05, .22, .34)), (6.9, 9.6, -.25, (.36, .10, .05)), (-3.4, 11.2, 2.8, (.06, .26, .20)))):
+        boat(k, x, y, r, c, f"boat paint {i}")
+    wood = k.tex("weathered", (.10, .075, .05), (.20, .15, .10), 6, .9, bump=.4, stretch=(6, 1, 1)); thatch = k.tex("thatch", (.24, .16, .075), (.38, .27, .13), 7, .98, bump=.9, stretch=(6, 1, 1))
+    for px, py in ((-7.4, 3.6), (-4.6, 3.6), (-7.4, 6.4), (-4.6, 6.4)):                          # open fishing hut
+        k.box("post", (px, py, 1.15), (.12, .12, 2.3), wood, .02)
+    k.box("back wall", (-7.4, 5, 1.0), (.06, 2.8, 2.0), wood, .01); k.box("counter", (-6, 3.7, .45), (2.6, .5, .9), wood, .02); k.add("hut roof", [(-8.1, 2.9, 2.2), (-3.9, 2.9, 2.2), (-3.9, 7.1, 2.2), (-8.1, 7.1, 2.2), (-8.1, 5, 3.3), (-3.9, 5, 3.3)], [(0, 1, 5, 4), (2, 3, 4, 5), (0, 4, 3), (1, 2, 5)], thatch)
+    for x, y, z in ((-5.3, 3.1, .22), (-4.85, 3.2, .18), (-5.1, 2.8, .15)):
+        k.box("crate", (x, y, z), (.42, .36, z * 2), k.m("crate", (.05, .16, .19), .8), .02)
+    if tod in ("EVENING", "NIGHT"):
+        k.lathe("lantern", [(0, 0), (.09, 0), (.10, .20), (.05, .27), (0, .28)], k.m("lantern", (.9, .55, .2), .4, emit=(1, .55, .18), strength=14), (-4.75, 3.35, 1.62))
+    rock = k.tex("rock", (.07, .062, .052), (.15, .13, .10), 1.4, .95, bump=.9, bump_scale=4)
+    for x, y, r, h in ((26, 62, 13, 5.5), (17, 60, 8, 2.6), (37, 64, 11, 3.4)):                    # headland
+        k.lathe("headland", [(0, h), (r * .35, h * .93), (r * .62, h * .62), (r * .85, h * .3), (r, 0)], rock, (x, y, -.1))
+    white, red = k.m("lighthouse white", (.72, .70, .66), .7), k.m("lighthouse red", (.42, .035, .03), .7)
+    for i in range(6):
+        z = 5.2 + i * 1.9; a, b = 1.75 - i * .13, 1.75 - (i + 1) * .13; k.lathe("tower", [(a, 0), (b, 1.9)], red if i % 2 == 0 else white, (26, 62, z))
+    k.lathe("gallery", [(0, 0), (1.5, 0), (1.5, .16), (.8, .16), (.8, 1.5), (0, 2.3)], k.m("lamp room", (.05, .05, .055), .4, emit=(1, .75, .4) if tod in ("EVENING", "NIGHT") else None, strength=3 if tod in ("EVENING", "NIGHT") else 0), (26, 62, 16.6))
 
 
 def rooftop(k, tod, detail=""):

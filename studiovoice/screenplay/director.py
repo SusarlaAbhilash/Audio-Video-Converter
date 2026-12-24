@@ -91,6 +91,10 @@ def mentioned(text: str, names: list[str]) -> list[str]:
     return [n for _, n in sorted(hits)]
 
 
+TOGETHER = re.compile(r"\b(they|them|both|together|everyone|all of them)\b|వారు|వాళ్ళు|వాళ్లు|ఇద్దరూ|అందరూ|वे दोनों|सब", re.I)
+SOMEONE = re.compile(r"\b(he|she|his|her|him|hers|man|woman|boy|girl)\b|అతను|అతడు|ఆమె|वह", re.I)
+
+
 def plan(script: str, parsed: dict | None = None, pace="normal", narrate=False, max_shots=1500) -> dict:
     parsed = parsed or parse(script)
     names = [s["name"] for s in parsed["speakers"]]
@@ -134,6 +138,7 @@ def plan(script: str, parsed: dict | None = None, pace="normal", narrate=False, 
                  "action": "", "dialogue": [], "acts": {}, "seconds": 3.0, "transition": "cut", "note": "", **f}
             shots.append(s); return s
         items = sc["items"]
+        scenery = [q.strip() for q in re.split(r"(?<=[.!?।])\s+", action) if q.strip() and not mentioned(q, names) and (not C.match(q, C.CLIPS, 1) or re.match(r"(an?|the|behind|beyond|near|in|on|at|around)\b", q.strip(), re.I)) and not re.match(r"(they|both|he|she|his|her)\b|వారు|వాళ్ళు|ఇద్దరూ|ఆమె|అతను", q.strip(), re.I)]
         ctx_emotion, last_speaker, streak, intensity = "neutral", None, 0, 0
         opening = next((i["text"] for i in items if i["kind"] == "action"), "")
         new_place = info["place"] != prev_loc; prev_loc = info["place"]
@@ -153,17 +158,19 @@ def plan(script: str, parsed: dict | None = None, pace="normal", narrate=False, 
                 continue
             if i["kind"] == "action":
                 for part in sentences(i["text"], 30):
-                    who = mentioned(part, cast) or ([last_speaker] if last_speaker in cast else cast[:1])
-                    clip = C.match(part, C.CLIPS, 1) or "idle"; emo = C.match(part, C.EMOTIONS, 1)
+                    clip = C.match(part, C.CLIPS, 1); emo = C.match(part, C.EMOTIONS, 1); named = mentioned(part, cast); met = [c for c in cast if any(c in s["cast"] for s in shots)]
+                    view = not named and not clip and not emo and not TOGETHER.search(part) and not SOMEONE.search(part)       # the place itself, not a person
+                    who = named or (met or cast)[:4] if TOGETHER.search(part) or view else named or ([last_speaker] if last_speaker in cast else (met or cast)[:1]); clip = clip or "idle"
                     ctx_emotion = emo or ctx_emotion
                     moving = clip.startswith(("walk", "run"))
                     size = "wide" if (not first_wide or len(who) > 2) else "full" if moving else "medium_full" if clip in ("sit", "sit_think", "sit_grief", "pick_up", "handshake") else "medium"
                     if re.search(r"\b(close on|close up|insert|eyes|face|tear)\b", part, re.I):
                         size = "close_up"
+                    pair = not named and len(who) > 1; size = "wide" if view and size != "close_up" else "full" if pair and size == "medium" else size
                     first_wide = True
                     acts = {c: {"clip": clip if c in who[:1] or (moving and c in who) else ("idle" if q % 2 else "idle_wait"), "emotion": ctx_emotion if c in who else "neutral"} for q, c in enumerate(cast)}
                     d = max(2.4, min(8.0, len(part.split()) * .30 + 1.5)) * k_pace
-                    s = shot("a:" + part, size=size, subject=who[0] if who else None, action=part, seconds=round(d, 1), acts=acts,
+                    s = shot("a:" + part, size=size, subject=None if view or pair else who[0] if who else None, action=part, seconds=round(d, 1), acts=acts,
                              cast=who[:4] if size != "wide" and who else cast[:6], move="handheld" if clip == "run" else "track_right" if moving else "push_in" if size in ("wide", "close_up") else "static")
                     if narrate:
                         s["dialogue"].append({"id": sid(s["id"], "n"), "speaker": "NARRATOR", "text": part, "delivery": None, "extension": "V.O.", "emotion": "neutral", "language": language_of(part)})
@@ -232,7 +239,7 @@ def plan(script: str, parsed: dict | None = None, pace="normal", narrate=False, 
         if total > max_shots:
             raise TooLong(f"This screenplay needs more than {max_shots} shots. Split it into parts or raise STUDIOVOICE_MAX_SHOTS.")
         emotions = [l["emotion"] for s in shots for l in s["dialogue"]] + [e2 for s in shots for e2 in [C.match(s["action"], C.EMOTIONS, 1)] if e2]
-        out.append({"id": base, "index": n, "heading": sc["heading"], **{k: info[k] for k in ("place", "time", "location", "interior", "location_guessed")}, "weather": weather, "cast": cast,
+        out.append({"id": base, "index": n, "heading": sc["heading"], **{k: info[k] for k in ("place", "time", "location", "interior", "location_guessed")}, "weather": weather, "cast": cast, "scenery": " ".join(scenery)[:600],
                     "mood": mood_of(text, emotions, info["location"]), "shots": shots})
     for scn in out:
         for q, s in enumerate(scn["shots"], 1):
@@ -243,7 +250,7 @@ def plan(script: str, parsed: dict | None = None, pace="normal", narrate=False, 
             "seconds": round(sum(s["seconds"] for x in out for s in x["shots"]), 1), "title": parsed["title"], "speakers": parsed["speakers"]}
 
 
-EDITABLE = {"size", "move", "height", "subject", "over", "cast", "acts", "seconds", "transition", "transition_out", "note", "lens", "side", "artwork", "prompt", "locked_seconds", "disabled", "speed"}
+EDITABLE = {"size", "move", "height", "subject", "over", "cast", "acts", "seconds", "transition", "transition_out", "note", "lens", "side", "artwork", "prompt", "locked_seconds", "disabled", "speed", "take"}
 SCENE_EDITABLE = {"location", "time", "weather", "mood", "interior", "artwork", "music", "set_seed"}
 
 
@@ -310,11 +317,13 @@ def bible(script: str, parsed: dict, existing: list[dict] | None = None) -> list
         outfit = next((o for o, p in (("saree", r"saree|sari|చీర"), ("salwar", r"salwar|kurti|churidar|చుడీదార్"), ("suit", r"\bsuit\b|blazer"), ("uniform", r"uniform|constable|inspector|police|khaki|soldier"), ("kurta", r"kurta|కుర్తా"),
                                        ("lungi", r"lungi|panche|dhoti|పంచె|లుంగీ"), ("tshirt", r"t-?shirt|jeans|hoodie")) if re.search(p, text + " " + n, re.I)), "saree" if fem and age > 24 else "salwar" if fem else "kurta" if age > 55 else "shirt")
         pal = [(.10, .19, .34), (.36, .05, .07), (.05, .22, .17), (.42, .26, .06), (.24, .10, .28), (.30, .32, .34), (.05, .24, .28), (.40, .16, .06)]
-        color = next((C.COLORS[c] for c in C.COLORS if (re.search(rf"\b{c}\b", text, re.I) if c.isascii() else c in text)), None) or (C.COLORS["khaki"] if outfit == "uniform" else pal[idx % len(pal)])
+        tint = lambda garments: next((C.COLORS[m.group(1).lower()] for m in re.finditer(r"\b(" + "|".join(c for c in C.COLORS if c.isascii()) + r")\b(?:[\s-]+\w+){0,2}?[\s-]+(?:" + garments + r")\b", text, re.I)), None)
+        lower = tint(r"lungi|dhoti|panche|veshti|trousers|pants|jeans|skirt"); upper = tint(r"shirt|t-?shirt|kurta|kurti|saree|sari|salwar|suit|blouse|uniform|hoodie|jacket|dress")
+        color = upper or next((C.COLORS[c] for c in C.COLORS if (re.search(rf"\b{c}\b", text, re.I) if c.isascii() else c in text)), None) or (C.COLORS["khaki"] if outfit == "uniform" else pal[idx % len(pal)])
         h = int(hashlib.sha1(n.encode()).hexdigest(), 16)
         hair = "bald" if re.search(r"\bbald\b", text, re.I) else "bun" if fem and (age > 50 or h % 4 == 0) else ["braid", "ponytail", "bun"][h % 3] if fem else ["side", "short", "curly", "short"][h % 4]
         fh = "none" if fem or age < 18 else "beard" if re.search(r"\bbeard|గడ్డం", text, re.I) else "moustache" if re.search(r"moustache|mustache|మీసం", text, re.I) or h % 3 == 0 or age > 50 else ["none", "stubble"][h % 2]
         out.append({"id": sid("char", n), "name": n, "gender": g, "gender_confirmed": sure, "age": age, "description": text[:600], "skin": ["wheatish", "tan", "brown", "wheatish"][h // 7 % 4], "hair": hair, "facial_hair": fh,
-                    "outfit": outfit, "top_rgb": list(color), "bottom_rgb": [.28, .20, .10] if outfit == "uniform" else [.60, .56, .48] if outfit in ("kurta", "salwar", "lungi") else [.05, .055, .07], "accent_rgb": [.50, .29, .06], "eyes": "brown",
+                    "outfit": outfit, "top_rgb": list(color), "bottom_rgb": list(lower) if lower else [.28, .20, .10] if outfit == "uniform" else [.60, .56, .48] if outfit in ("kurta", "salwar", "lungi") else [.05, .055, .07], "accent_rgb": [.50, .29, .06], "eyes": "brown",
                     "height": .5 + (h % 7 - 3) * .06, "weight": .45 + (h % 5) * .05, "muscle": .45 + (h % 3) * .08, "metadata": {}, "voices": {}, "references": [], "model": None, "history": []})
     return out

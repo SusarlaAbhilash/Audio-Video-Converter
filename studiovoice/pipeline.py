@@ -13,6 +13,7 @@ import logging
 import math
 import os
 import shutil
+import threading
 import time
 import zlib
 from pathlib import Path
@@ -92,10 +93,29 @@ def estimate(project: dict, options: dict, board: dict) -> dict:
         total = secs * 9; prov = owner_settings(project["owner"]).get("ai_provider", "fal_ltx25_fast")
         for _, h in timeline(board, project["edit"]):
             try:
-                usd += ai.cost(h["seconds"], prof["outputs"][0]["height"], prov) * len(prof["outputs"])
+                usd += ai.cost(h, h["seconds"], prof["outputs"][0]["height"], prov) * len(prof["outputs"])
             except V.ProviderError:
                 pass
     return {"film_seconds": round(secs, 1), "render_seconds": round(total + secs * .8), "usd": round(usd, 2), "calibrated": bool(st.get(look)), "shots": len(timeline(board, project["edit"])), "outputs": prof["outputs"]}
+
+
+def ai_spent(owner) -> float:
+    return (db().get("usage", owner + time.strftime("-%Y-%m")) or {}).get("ai_usd", 0)
+
+
+def ai_ready(owner, cfg, need, full=None, shots=(), prof=None):
+    """Everything paid work needs, checked before a cent is spent: key, room in the monthly limit, approved faces."""
+    if not secret(owner, "ai_video"):
+        raise Refused("AI Cinema needs a provider key. Add it in Settings.")
+    if prof and any(a in ("9:16", "1:1") for a in prof["aspects"]):
+        raise Refused("AI Cinema makes 16:9, 1.90, 2.39 and 1.43 pictures. Use the 3D or 2D look for vertical and square films.")
+    cap = float(cfg.get("ai_budget_usd", settings().ai_budget_usd)); spent = ai_spent(owner)
+    if spent + need > cap:
+        raise Refused(f"This could cost up to ${need:.2f}, but only ${max(0, cap - spent):.2f} of your ${cap:.2f} monthly limit is left. Raise the limit in Settings.")
+    if full:
+        seen = {n for h in shots for n in h["cast"]}; bare = [c["name"] for c in full["characters"] if c["name"] in seen and not c.get("photo")]
+        if bare:
+            raise Refused(f"Choose a photoreal face for {', '.join(bare[:4])} on the Cast page first. It keeps each person the same in every shot.")
 
 
 def submit(owner: str, project: dict, kind: str, options: dict) -> dict:
@@ -126,26 +146,27 @@ def submit(owner: str, project: dict, kind: str, options: dict) -> dict:
         if look == "artwork" and any(not s.get("artwork") for s, _ in clips):
             bad = next(s for s, _ in clips if not s.get("artwork")); raise Refused(f"Scene {bad['index']} has no background artwork. Upload it on the storyboard, or choose the 3D or 2D look.")
         if look == "ai":
-            prov = cfg.get("ai_provider", "fal_ltx25_fast"); cap = float(cfg.get("ai_budget_usd", settings().ai_budget_usd))
-            if not secret(owner, "ai_video"):
-                raise Refused("AI Cinema needs a video provider key. Add it in Settings.")
-            if any(a in ("9:16", "1:1") for a in prof["aspects"]):
-                raise Refused("AI Cinema makes 16:9, 1.90, 2.39 and 1.43 pictures. Use the 3D or 2D look for vertical and square films.")
-            need = 0.0
-            for _, h in clips:
+            prov = cfg.get("ai_provider", "fal_ltx25_fast"); need = 0.0
+            for sc, h in clips:
+                if why := ai.problem(h, prov):
+                    raise Refused(f"Shot {sc['index']}.{h['index']} {why}.")
                 try:
-                    need += ai.cost(h["seconds"], prof["outputs"][0]["height"], prov) * len(prof["outputs"])
+                    need += ai.cost(h, h["seconds"], prof["outputs"][0]["height"], prov) * len(prof["outputs"])
                 except V.ProviderError as e:
-                    raise Refused(str(e)) from None
-            spent = (db().get("usage", owner + time.strftime("-%Y-%m")) or {}).get("ai_usd", 0)
-            if spent + need > cap:
-                raise Refused(f"This film needs about ${need:.2f} of AI video, but only ${max(0, cap - spent):.2f} of your ${cap:.2f} monthly limit is left. Raise the limit in Settings.")
+                    raise Refused(f"Shot {sc['index']}.{h['index']}: {e}") from None
+            ai_ready(owner, cfg, need, full, [h for _, h in clips], prof)
         for l in subs:
             if l not in S.LANGUAGES:
                 raise Refused(f"Unknown subtitle language “{l}”.")
             missing = [d for _, h in clips for d in h["dialogue"] if d["language"] != l and not full["translations"].get(l, {}).get(d["text"])]
             if missing and not sarvam:
                 raise Refused(f"{S.LANGUAGES[l][0]} subtitles need {len(missing)} translated line{'s' if len(missing) > 1 else ''}. Add your Sarvam API key in Settings, type them on the Subtitles page, or untick {S.LANGUAGES[l][0]}.")
+    if look == "ai" and kind == "previews":
+        want = set(options.get("shots") or []); some = [h for _, h in clips if not want or h["id"] in want]; prof = P.normalize({**full["master"], "companion": False}); ai_ready(owner, cfg, len(some) * ai.IMAGE["usd"]["2K"], full, some, prof)
+    if look == "ai" and kind == "still":
+        ai_ready(owner, cfg, ai.IMAGE["usd"]["4K"], full, [h for s in board["scenes"] for h in s["shots"] if h["id"] == options.get("shot")], prof)
+    if look == "ai" and kind == "portrait":
+        ai_ready(owner, cfg, int(options.get("count", 1)) * ai.IMAGE["usd"]["2K"])
     jid = new_id("j")
     snap = {"id": full["id"], "owner": owner, "name": full["name"], "characters": full["characters"], "edit": full["edit"], "sound": full["sound"], "translations": full["translations"], "storyboard": board, "options": {**options, "look": look, "subtitles": subs}, "profile": prof, "lexicon": (db().get("settings", owner) or {}).get("lexicon", []), "sarvam": sarvam, "ai_provider": cfg.get("ai_provider", "fal_ltx25_fast"), "ai_endpoint": cfg.get("ai_endpoint", "")}
     PR.save_json(f"projects/{full['id']}/jobs/{jid}/snapshot.json", snap)
@@ -209,7 +230,7 @@ def start_stage(job: dict, stage: str, snap: dict | None = None):
     patch("jobs", job["id"], **{"stage": stage, "total": {**job["total"], stage: len(refs)}, "stage_started": now()})
     for n, r in enumerate(refs):
         tid = f"{job['id']}-{stage}-{n:05d}"
-        pool = "ai" if stage == "shots" and o["look"] == "ai" else POOL.get(stage, "cpu")
+        pool = "ai" if stage in ("shots", "preview", "still", "portrait") and o["look"] == "ai" else POOL.get(stage, "cpu")
         db().create("tasks", tid, {"id": tid, "job": job["id"], "project": job["project"], "stage": stage, "pool": pool, "ref": r, "status": "queued", "attempt": 0, "created": now() + n / 1000, "progress": 0})
 
 
@@ -440,19 +461,62 @@ def calibrate(look, per_frame, mp, spp):
     db().update("stats", "render", fn)
 
 
-def ai_shot(c, scene, shot, clip, out, lines, secs):
-    snap, prof = c.snap, c.snap["profile"]; prov = snap["ai_provider"]; res = ai.tier(out["height"], prov); text = ai.prompt(snap, scene, shot)
-    spec = blender3d.build_spec(snap, scene, shot, "realistic", P.even(res * 16 / 9), res, "16:9", prof["fps"], 48, secs, {}); spec["contain"] = P.ASPECTS[out["aspect"]][1]; spec["frames"] = [1]
-    key = digest("ai", ai.VERSION, prov, spec, text); rec = f"cache/shots/{key}.mp4"
-    if not (db().get("cache", key) and blobs().exists(rec)):
-        folder = c.work / "keyframe"; blender3d.render(spec, folder, c.fetch, c.progress, c.cancelled); jpg = c.work / "key.jpg"; MD.run([*MD.FF, "-i", folder / "f000001.png", "-q:v", "2", jpg])
-        f = c.work / "ai.mp4"; info = ai.generate(prov, secret(c.job["owner"], "ai_video"), snap.get("ai_endpoint", ""), jpg, text, secs, out["height"], prof["fps"], shot["move"], f, c.cancelled)
+LOCKS: dict[str, threading.Lock] = {}
 
-        def spend(d):
-            d = d or {"id": c.job["owner"] + time.strftime("-%Y-%m")}; d["ai_usd"] = round(d.get("ai_usd", 0) + info["usd"], 3); return d
-        db().update("usage", c.job["owner"] + time.strftime("-%Y-%m"), spend); blobs().put(rec, f); v = next(s for s in MD.probe(f)["streams"] if s["codec_type"] == "video"); a, b = map(int, v["avg_frame_rate"].split("/"))
+
+def pay(c, usd: float, fn):
+    """Run one paid call. The limit is checked again here because other jobs may have spent since this one started."""
+    owner = c.job["owner"]; cap = float(owner_settings(owner).get("ai_budget_usd", settings().ai_budget_usd))
+    if ai_spent(owner) + usd > cap:
+        raise V.ProviderError(f"Your ${cap:.2f} monthly AI limit is reached. Raise it in Settings, then continue this job.")
+    r = fn(); month = owner + time.strftime("-%Y-%m")
+
+    def spend(d):
+        d = d or {"id": month}; d["ai_usd"] = round(d.get("ai_usd", 0) + usd, 3); return d
+    db().update("usage", month, spend); return r
+
+
+def ai_frame(c, scene, shot, aspect: str, base: str, size="2K", anchor=True) -> Path:
+    """The photoreal opening frame of a shot: 16:9, with the wanted screen shape inside it. Made once, then reused."""
+    snap = c.snap; prov = snap["ai_provider"]; st = ai.staged(shot, prov); guide = blender3d.build_spec(snap, scene, st, "realistic", 1024, 576, "16:9", 24, 12, shot["seconds"], {}); guide["contain"] = P.ASPECTS[aspect][1]; guide["frames"] = [max(1, int(shot["seconds"] * 24 * .12))]
+    photo = {x["name"]: x["photo"]["key"] for x in snap["characters"] if x.get("photo")}; faces = [n for n in st["cast"] if n in photo][:6]; first = scene["shots"][0]; lead = anchor and first["id"] != shot["id"]; same = aspect != base or size != "2K"      # other shapes and sizes are matched to the approved frame
+    key = digest("aiframe", ai.VERSION, guide, ai.frame_prompt(snap, scene, st, faces, False, False), [photo[n] for n in faces], shot.get("take", 0), size, "" if not same else base); rec = f"cache/frames/{key}.png"
+    with LOCKS.setdefault(key, threading.Lock()):                # two screen shapes of one shot may ask together
+        if not blobs().exists(rec):
+            refs = [c.fetch(photo[n]) for n in faces]; wide = ai_frame(c, scene, shot, base, base, "2K", anchor) if same else ai_frame(c, scene, first, base, base, "2K", False) if lead else None
+            folder = c.work / f"layout-{key[:8]}"; blender3d.render(guide, folder, c.fetch, c.progress, c.cancelled); jpg = folder / "layout.jpg"; MD.run([*MD.FF, "-i", folder / f"f{guide['frames'][0]:06d}.png", "-q:v", "3", jpg])
+            if wide:
+                small = folder / "ref.jpg"; MD.run([*MD.FF, "-i", wide, "-vf", "scale=1600:-2", "-q:v", "3", small]); refs.append(small)
+            text = ai.frame_prompt(snap, scene, st, faces, bool(wide) and not same, same); png = folder / "frame.png"; seed = int(key[:7], 16)
+            pay(c, ai.IMAGE["usd"][size], lambda: ai.photograph(secret(c.job["owner"], "ai_video"), text, [jpg, *refs], "16:9", size, seed, png, c.cancelled)); MD.probe(png); blobs().put(rec, png)
+    return c.fetch(rec)
+
+
+def ai_voice(c, shot, clip, seconds: float) -> Path:
+    """The recorded lines of a shot, at their places in the cut, as one track for the lip-sync model."""
+    import soundfile as sf
+    x = np.zeros(int(seconds * M.SR), np.float32)
+    for d in shot["dialogue"]:
+        if d["speaker"] in ai.speakers(shot) and d.get("extension") not in ("V.O.", "O.S."):
+            e = db().get("cache", speech_key(c.snap, d, c.snap["lexicon"], c.snap["sarvam"])[0]); y, _ = sf.read(c.fetch(e["key"]), dtype="float32"); at = int(clip["lines"][d["id"]]["at"] * M.SR); y = y[:max(0, len(x) - at)]; x[at:at + len(y)] += y
+    wav, mp3 = c.work / "voice.wav", c.work / "voice.mp3"; sf.write(wav, x, M.SR); MD.run([*MD.FF, "-i", wav, "-b:a", "192k", mp3]); return mp3
+
+
+def ai_shot(c, scene, shot, clip, out, lines, secs):
+    snap, prof = c.snap, c.snap["profile"]; prov = snap["ai_provider"]; st = ai.staged(shot, prov); kind = ai.route(shot, prov); base = prof["outputs"][0]["aspect"]
+    frame = ai_frame(c, scene, shot, out["aspect"], base); photo = {x["name"]: x["photo"]["key"] for x in snap["characters"] if x.get("photo")}; faces = [n for n in st["cast"] if n in photo][:6] if prov == "fal_seedance26" else None
+    text = ai.motion_prompt(snap, scene, st, kind != "motion", faces); spoken = [[d["id"], speech_key(snap, d, snap["lexicon"], snap["sarvam"])[0], clip["lines"][d["id"]]["at"]] for d in shot["dialogue"]] if kind != "motion" else []
+    key = digest("aiclip", ai.VERSION, prov, kind, blobs_digest(frame), text if kind != "h3" else "", spoken, round(secs, 3), out["height"], shot["move"]); rec = f"cache/shots/{key}.mp4"
+    if not (db().get("cache", key) and blobs().exists(rec)):
+        jpg = c.work / "key.jpg"; MD.run([*MD.FF, "-i", frame, "-vf", "scale=1920:-2", "-q:v", "2", jpg]); audio = ai_voice(c, shot, clip, ai.audio_seconds(secs, kind)) if kind != "motion" else None; f = c.work / "ai.mp4"
+        info = pay(c, round(ai.cost(shot, secs, out["height"], prov) - ai.IMAGE["usd"]["2K"], 3), lambda: ai.animate(prov, secret(c.job["owner"], "ai_video"), snap.get("ai_endpoint", ""), jpg, text, secs, out["height"], prof["fps"], shot["move"], f, [c.fetch(photo[n]) for n in faces or []], audio, kind, c.cancelled))
+        v = next(s for s in MD.probe(f)["streams"] if s["codec_type"] == "video"); a, b = map(int, v["avg_frame_rate"].split("/")); blobs().put(rec, f)
         db().put("cache", key, {"id": key, "kind": "shot", "key": rec, "fps": round(a / b, 4), "native": False, "crop": True, "info": info, "created": now()})
     patch("tasks", c.task["id"], result=key)
+
+
+def blobs_digest(f: Path) -> str:
+    return hashlib.sha256(Path(f).read_bytes()).hexdigest()[:32]
 
 
 def do_sound(c: Ctx):
@@ -643,6 +707,8 @@ def still_frames(c, spec, out_name, w, h):
 
 
 def do_preview(c: Ctx):
+    if c.snap["options"]["look"] == "ai":
+        return ai_preview(c)
     snap = c.snap; scene, shot = c.shot(c.task["ref"]["shot"]); look = snap["options"]["look"]; k = "2d" if look == "2d" else "realistic"; spec = blender3d.build_spec(snap, scene, shot, k, 512, 288, "16:9", 24, 8 if k != "2d" else 6, shot["seconds"], {})
     for x in spec["cast"]:
         if shot["dialogue"] and x["name"] == shot["dialogue"][0]["speaker"] and shot["dialogue"][0].get("extension") != "V.O.":
@@ -656,9 +722,21 @@ def do_preview(c: Ctx):
     db().update("previews", c.job["project"], fn)
 
 
+def ai_preview(c):
+    scene, shot = c.shot(c.task["ref"]["shot"]); out = c.snap["profile"]["outputs"][0]; f = ai_frame(c, scene, shot, out["aspect"], out["aspect"]); rec = f"projects/{c.job['project']}/previews/{digest('aipreview', blobs_digest(f), out['aspect'])}.jpg"
+    if not blobs().exists(rec):
+        jpg = c.work / "p.jpg"; h = 540; w = P.even(h * P.ASPECTS[out["aspect"]][1]); MD.run([*MD.FF, "-i", f, "-vf", MD.conform(w, h, 24, "fill")[1], "-q:v", "2", jpg]); blobs().put(rec, jpg)
+
+    def fn(d):
+        d = d or {"id": c.job["project"], "project": c.job["project"], "frames": {}}; d["frames"][shot["id"]] = rec; return d
+    db().update("previews", c.job["project"], fn)
+
+
 def do_still(c: Ctx):
     snap = c.snap; o = snap["options"]; scene, shot = c.shot(o["shot"]); out = snap["profile"]["outputs"][0]; look = o["look"] if o["look"] != "ai" else "realistic"; k = "2d" if look == "2d" else "realistic"; spec = blender3d.build_spec(snap, scene, shot, k, out["width"], out["height"], out["aspect"], 24, {"draft": 16, "standard": 64, "final": 192}[snap["profile"]["quality"]] if k != "2d" else 16, shot["seconds"], {}); spec["frames"] = [max(1, min(int(shot["seconds"] * 24), int(float(o.get("at", .5)) * shot["seconds"] * 24)))]
-    if look == "artwork":
+    if o["look"] == "ai":
+        big = c.work / "ai-still.png"; MD.run([*MD.FF, "-i", ai_frame(c, scene, shot, out["aspect"], out["aspect"], "4K" if out["height"] > 1440 else "2K"), "-vf", MD.conform(out["width"], out["height"], 24, "fill")[1], big]); png = big
+    elif look == "artwork":
         spec = with_figures(spec, snap, scene); folder = c.work / "still"; artwork_frames(spec, folder, c.fetch); png = folder / f"f{spec['frames'][0]:06d}.png"
     else:
         png = still_frames(c, spec, "still", out["width"], out["height"])
@@ -668,8 +746,20 @@ def do_still(c: Ctx):
     m = PR.add_media(c.job["owner"], c.job["project"], "image", f, f"scene{scene['index']:02d}-shot{shot['index']:02d}-{out['aspect'].replace(':', 'x')}.{fmt}", "image/png" if fmt == "png" else "image/jpeg", id="m" + digest(c.job["id"])[:16], role="still", job=c.job["id"], width=out["width"], height=out["height"], aspect=out["aspect"]); patch("jobs", c.job["id"], outputs=[m["id"]])
 
 
+def casting_photo(c):
+    o = c.snap["options"]; n = c.task["ref"]["variant"]; ch = next(x for x in c.snap["characters"] if x["id"] == o["character"]); png = c.work / "photo.png"; seed = int(digest(ch["id"], o.get("round", 0), n)[:7], 16)
+    pay(c, ai.IMAGE["usd"]["2K"], lambda: ai.photograph(secret(c.job["owner"], "ai_video"), ai.casting_prompt(ch), [], "4:5", "2K", seed, png, c.cancelled)); small = c.work / "photo.jpg"; MD.run([*MD.FF, "-i", png, "-vf", "scale=1200:-2", "-q:v", "2", small])
+    m = PR.add_media(c.job["owner"], c.job["project"], "image", small, f"casting-{n + 1}.jpg", "image/jpeg", id="m" + digest(c.job["id"], n)[:16], role="photo", character=ch["id"], job=c.job["id"])
+
+    def add(j):
+        j["outputs"] = sorted(set(j["outputs"] + [m["id"]])); return j
+    db().update("jobs", c.job["id"], add)
+
+
 def do_portrait(c: Ctx):
     """Casting portraits: same person, different faces, so the owner can pick a canonical look."""
+    if c.snap["options"]["look"] == "ai":
+        return casting_photo(c)
     snap, o = c.snap, c.snap["options"]; n = c.task["ref"]["variant"]; ch = json.loads(json.dumps(next(x for x in snap["characters"] if x["id"] == o["character"])))
     if o.get("vary"):
         ch["face_seed"] = f"{ch['id']}-{o.get('round', 0)}-{n}"

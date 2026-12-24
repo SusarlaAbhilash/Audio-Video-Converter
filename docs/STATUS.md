@@ -30,11 +30,14 @@ A complete film, *The Last Letter* (43 seconds, 10 shots, 3D, 720p Draft, Englis
 from script to master on a two-core machine in about 2 hours 25 minutes. It passed all 16 delivery checks and its
 frames were looked at. GitHub also starts both containers and makes a real frame and voice track in them on every push.
 
+The script reader was corrected after filming a coastal scene: places, garment colours, “they” and scenery sentences
+are now read properly, and the coast set has boats, a fishing hut and a lighthouse.
+
 ## Works in tests, never run against the live service
 
 | Item | What is missing |
 |---|---|
-| AI Cinema (fal.ai LTX-2.5) | A provider key. A whole film passes with a stand-in provider. The model's own quality is unseen |
+| Photoreal style (AI Cinema) | A fal.ai key. Casting, frame approval, lip-synced film and extra screen shapes pass from end to end with stand-in models. **The real models' picture quality has not been seen** |
 | Sarvam voices and translation | A Sarvam key |
 | Firestore and Cloud Storage | A Google Cloud project |
 | `deploy/gcp/deploy.sh` | Runs in print-only mode. Never run for real |
@@ -42,14 +45,15 @@ frames were looked at. GitHub also starts both containers and makes a real frame
 
 ## Known limits
 
-- Characters are stylised. Faces are simple, hands do not grip things, and nobody touches anyone else.
-- **AI Cinema does not lip-sync.** The model moves the picture without hearing the line. Use 3D, 2D or 2.5D for dialogue.
+- In the 3D, 2D and 2.5D styles characters are stylised, not photoreal. Faces are simple, hands do not grip things, and nobody touches anyone else.
+- Photoreal: the standard models animate one speaking face at a time, so a spoken shot is framed on its speaker. Two people speaking in one shot need the Premium model. Lips are not synced in wide shots.
+- Photoreal pictures come from an image model that uses the 3D layout as a guide. Small details such as jewellery and background props can still change between shots. Check the frames before paying for video.
 - The built-in Telugu voice borrows a Hindi voice. It is for drafts. Use Sarvam for release.
 - A processor alone is slow: 5 to 12 seconds a frame at Draft quality on two cores, so roughly 2 to 5 hours for a minute of film. Rain at night is slowest.
 - Draft quality renders at two thirds of the size and enlarges it. The quality report says so.
 - 4K sizes are tested for the picture plan and stills logic only. No complete 4K film has been rendered; expect it to need the GPU worker.
 - 60 FPS in 3D is rendered at 60. It has not been watched at full length.
-- AI Cinema gives 1080p at most on the Pro model, and its tall and wide shapes are cropped from its 16:9 picture.
+- Photoreal clips are made in 16:9 with the chosen shape inside, so 2.39 uses about 800 of 1080 lines. 4K needs LTX Fast (silent shots) or the Premium model; speech on the standard models stops at 2K and is enlarged.
 - Custom 3D models need their own rig and clips. Built-in motion is not transferred to them.
 - 1.43 and 1.90 are picture shapes, not IMAX-certified masters. 5.1 is not Dolby Atmos.
 

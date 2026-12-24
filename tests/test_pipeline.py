@@ -96,26 +96,46 @@ def test_sound_and_colour_settings_change_the_finished_film(client, fakes, drain
     c, _ = _film(client, drain, p, sound={**base, "music_gain": 10, "dialogue_gain": -10}); assert rms(c["music"]) / rms(c["dialogue"]) > 4 * rms(a["music"]) / rms(a["dialogue"])
 
 
-def test_ai_cinema_film_with_a_stand_in_provider(client, fakes, drain, monkeypatch, tmp_path):
-    """The whole AI path except the paid model: key frames, polling, download, frame-rate and shape conforming, spending limit."""
+def test_photoreal_film_with_a_stand_in_provider(client, fakes, drain, monkeypatch, tmp_path):
+    """Casting, frame approval, lip-synced film and a second screen shape. Only the paid models are replaced."""
+    import json
     import subprocess
 
+    import cv2
     import httpx
+    import numpy as np
 
     from studiovoice.engines import ai
-    p = ready(client, edit={"opening_title": ""}); body = {"kind": "movie", "options": {"look": "ai", "quality": "draft", "aspects": ["2.39"]}}
-    assert client.post(f"/api/projects/{p['id']}/jobs", json=body).status_code >= 400                                     # no key yet
-    client.put("/api/settings/keys/ai_video", json={"value": "not-a-real-key"}); client.put("/api/settings", json={"ai_budget_usd": .1}); r = client.post(f"/api/projects/{p['id']}/jobs", json=body); assert r.status_code >= 400 and "monthly limit" in r.text
-    client.put("/api/settings", json={"ai_budget_usd": 50}); clip = tmp_path / "m.mp4"; subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1280x720:r=24:d=20", "-pix_fmt", "yuv420p", str(clip)], check=True); asked = []
+    p = ready(client, edit={"opening_title": ""}); url = f"/api/projects/{p['id']}"; job = lambda kind, **o: client.post(f"{url}/jobs", json={"kind": kind, "options": {"look": "ai", **o}}); movie = {"quality": "draft", "resolution": "720p", "aspects": ["2.39"], "companion": False}
+    assert "provider key" in job("movie", **movie).text
+    client.put("/api/settings/keys/ai_video", json={"value": "not-a-real-key"}); client.put("/api/settings", json={"ai_budget_usd": .1}); assert "monthly limit" in job("movie", **movie).text
+    client.put("/api/settings", json={"ai_budget_usd": 50}); assert "Choose a photoreal face" in job("movie", **movie).text and "Choose a photoreal face" in job("previews").text
+    clip = tmp_path / "m.mp4"; subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1280x720:r=24:d=20", "-pix_fmt", "yuv420p", str(clip)], check=True); picture = lambda n: cv2.imencode(".png", np.random.default_rng(n).integers(0, 255, (768, 1376, 3), np.uint8))[1].tobytes(); asked = []; made = iter(range(1, 999))
 
     def server(q):
         if q.method == "POST":
-            asked.append(q); return httpx.Response(200, json={"status_url": "https://queue.fal.run/s", "response_url": "https://queue.fal.run/r"})
-        return httpx.Response(200, json={"status": "COMPLETED"}) if q.url.path == "/s" else httpx.Response(200, json={"video": {"url": "https://x.test/v.mp4"}}) if q.url.path == "/r" else httpx.Response(200, content=clip.read_bytes())
-    real = ai.generate; monkeypatch.setattr(ai, "generate", lambda *a: real(*a, client=httpx.Client(transport=httpx.MockTransport(server)), poll=0))
-    r = client.post(f"/api/projects/{p['id']}/jobs", json=body); assert r.status_code == 202, r.text; drain(); d = client.get(f"/api/jobs/{r.json()['id']}").json(); assert d["status"] == "done", d["error"]
-    v = [x for x in client.get(f"/api/projects/{p['id']}/media").json() if x["kind"] == "video"]; assert v and all(x["meta"]["qc"]["passed"] for x in v), [c for x in v for c in x["meta"]["qc"]["checks"] if not c["ok"]]
-    assert len(asked) >= p["storyboard"]["shot_count"] and client.get("/api/status").json()["ai_spent_usd"] > 0
+            kind = "image" if "nano-banana" in q.url.path else "lips" if "lip-sync" in q.url.path else "motion"; asked.append((kind, json.loads(q.content))); return httpx.Response(200, json={"status_url": "https://queue.fal.run/s", "response_url": f"https://queue.fal.run/r/{kind}"})
+        if q.url.path == "/s":
+            return httpx.Response(200, json={"status": "COMPLETED"})
+        if q.url.path.startswith("/r/"):
+            return httpx.Response(200, json={"images": [{"url": "https://x.test/i.png"}]} if q.url.path.endswith("image") else {"video": {"url": "https://x.test/v.mp4"}})
+        return httpx.Response(200, content=picture(next(made)) if q.url.path == "/i.png" else clip.read_bytes())
+    real = ai.queue; monkeypatch.setattr(ai, "queue", lambda *a, **k: real(*a, **{**k, "client": httpx.Client(transport=httpx.MockTransport(server)), "poll": 0}))
+
+    def run(r):
+        assert r.status_code == 202, r.text; asked.clear(); drain(); d = client.get(f"/api/jobs/{r.json()['id']}").json(); assert d["status"] == "done", d["error"]; return d
+    for c in client.get(url).json()["characters"]:
+        run(job("portrait", character=c["id"], count=2)); assert [k for k, _ in asked] == ["image"] * 2 and str(c["age"]) in asked[0][1]["prompt"]
+    photos = {m["meta"]["character"]: m for m in client.get(f"{url}/media").json() if m["meta"].get("role") == "photo"}; cast = [{**c, "photo": {"media": photos[c["id"]]["id"], "key": photos[c["id"]]["key"]}} for c in client.get(url).json()["characters"]]
+    assert client.put(url, json={"characters": cast, "master": {**p["master"], **movie, "look": "ai"}}).status_code == 200; assert client.delete(f"/api/media/{next(iter(photos.values()))['id']}").status_code == 409
+    shots = [h for s in p["storyboard"]["scenes"] for h in s["shots"]]; run(job("previews")); assert [k for k, _ in asked] == ["image"] * len(shots) and all(len(b["image_urls"]) >= 1 for _, b in asked); frames = client.get(f"{url}/previews").json(); assert len(frames) == len(shots)
+    run(job("previews")); assert not asked                                                                                # approved frames are not bought twice
+    client.patch(f"{url}/shots/{shots[1]['id']}", json={"changes": {"take": 1}}); run(job("previews", shots=[shots[1]["id"]])); assert len(asked) == 1 and client.get(f"{url}/previews").json()[shots[1]["id"]] != frames[shots[1]["id"]]
+    run(job("movie", **movie)); kinds = [k for k, _ in asked]; talk = [h for h in shots if ai.route(h, "fal_ltx25_fast") == "h3"]; assert talk and kinds.count("lips") == len(talk) and kinds.count("motion") == len(shots) - len(talk) and "image" not in kinds
+    v = [x for x in client.get(f"{url}/media").json() if x["kind"] == "video"]; assert v and all(x["meta"]["qc"]["passed"] for x in v), [c for x in v for c in x["meta"]["qc"]["checks"] if not c["ok"]]
+    spent = client.get("/api/status").json()["ai_spent_usd"]; run(job("movie", **{**movie, "codec": "hevc"})); assert not asked and client.get("/api/status").json()["ai_spent_usd"] == spent
+    run(job("still", shot=shots[0]["id"], aspects=["1.43"], resolution="1080p", format="jpg")); assert [k for k, _ in asked] == ["image"] and any(m["meta"].get("aspect") == "1.43" and m["meta"]["height"] == 1080 for m in client.get(f"{url}/media").json())
+    client.put("/api/settings", json={"ai_budget_usd": spent + .3}); r = client.get(f"{url}").json(); assert r["characters"][0]["photo"]
 
 
 def test_film_from_uploaded_artwork(client, fakes, drain, tmp_path):

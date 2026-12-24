@@ -156,3 +156,11 @@ def test_settings_keep_keys_secret(page):
     body = g.evaluate("async () => JSON.stringify(await (await fetch('/api/settings')).json())"); assert secret not in body and secret not in g.content()
     g.fill('[aria-label="Word"]', "Nila"); g.fill('[aria-label="Say it like"]', "Neela"); g.click("dialog >> button:text-is('Add')"); g.wait_for_selector("dialog td:text-is('Neela')")
     g.locator("dialog >> button:text-is('Remove')").first.click(); g.wait_for_selector("text=Unlocks studio-quality Telugu"); assert not g.problems, g.problems
+
+
+def test_photoreal_workflow_guides_the_owner(page):
+    """Style, casting, frame approval and director's note are all there, and nothing paid starts without a key."""
+    g = page; g.set_default_timeout(15000); g.click("text=Create storyboard"); g.wait_for_selector('h1:text-is("Storyboard")'); tab(g, "Master"); g.get_by_label("Style").select_option("ai"); stored(g); g.wait_for_selector("text=AI cost: up to $")
+    tab(g, "Cast"); g.click("text=Cast four faces"); g.wait_for_selector("text=AI Cinema needs a provider key"); tab(g, "Storyboard"); g.wait_for_selector("text=Check these frames before making the movie"); g.click("text=Photograph all frames"); g.click(".shot >> nth=1")
+    before = stored(g); g.fill('aside label:has-text("Director") + textarea, aside textarea', "Boats on wet sand"); g.locator("aside textarea").evaluate("e => e.blur()"); g.wait_for_timeout(1000); assert stored(g) != before and "Boats on wet sand" in stored(g)
+    g.click("text=Try another version"); g.wait_for_timeout(1000); assert '"take": 1' in stored(g); assert all(x.startswith("422 POST") for x in g.problems), g.problems

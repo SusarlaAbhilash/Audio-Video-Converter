@@ -100,3 +100,31 @@ def test_partners_do_not_move_in_step():
     for s in director.plan(SCRIPT)["scenes"]:
         for h in s["shots"]:
             clips = [h["acts"][c]["clip"] for c in h["cast"] if c in h["acts"]]; assert len(clips) == len(set(clips)), clips
+
+
+COAST = """EXT. FISHING VILLAGE BEACH - EVENING
+
+RAGHAV (34), a bearded fisherman in an olive shirt and white lungi, stands beside MEENA (28), a woman in a navy blue saree. Wooden boats rest on wet sand. A lighthouse stands on the rocks.
+
+They watch the sun go down.
+
+MEENA
+The boats are late tonight.
+"""
+
+
+def test_place_people_and_costumes_are_read_from_the_words():
+    """Seen on screen: an inland village, a white shirt, and one lonely man in 'They watch the sun go down'."""
+    from studiovoice.screenplay import catalog as C
+    from studiovoice.screenplay.parser import parse
+    b = director.plan(COAST); s = b["scenes"][0]; assert s["location"] == "beach" and "boats" in s["scenery"].lower()
+    both = next(h for h in s["shots"] if h["action"].startswith("They watch")); assert set(both["cast"]) == {"RAGHAV", "MEENA"} and both["subject"] is None
+    c = {x["name"]: x for x in director.bible(COAST, parse(COAST), [])}; assert c["RAGHAV"]["top_rgb"] == list(C.COLORS["olive"]) and c["RAGHAV"]["bottom_rgb"] == list(C.COLORS["white"]) and c["MEENA"]["top_rgb"] == list(C.COLORS["navy"])
+
+
+def test_photoreal_prompts_say_what_the_script_says():
+    from studiovoice.engines import ai
+    from studiovoice.screenplay.parser import parse
+    b = director.plan(COAST); s = b["scenes"][0]; ch = director.bible(COAST, parse(COAST), []); h = next(x for x in s["shots"] if x["action"].startswith("They watch"))
+    t = ai.frame_prompt({"characters": ch}, s, h, h["cast"], True, False); assert "olive shirt and a white lungi" in t and "navy sari" in t and "lighthouse" in t.lower() and "Image 4 is another shot" in t and ".." not in t
+    t = ai.casting_prompt(next(c for c in ch if c["name"] == "MEENA")); assert "28-year-old Indian woman" in t and "MEENA" not in t

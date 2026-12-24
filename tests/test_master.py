@@ -73,6 +73,15 @@ def test_character_pictures_are_separated_cleanly_or_refused(tmp_path):
         M.cutout(f)
 
 
+def test_ai_routes_speech_to_a_model_that_hears_it():
+    from studiovoice.engines import ai
+    say = lambda who, ext=None: {"speaker": who, "extension": ext}; h = {"size": "medium_close", "cast": ["NILA", "ARJUN"], "over": "ARJUN", "subject": "NILA", "dialogue": [say("NILA")]}
+    assert ai.route(h, "fal_ltx25_fast") == "h3" and ai.route(h, "fal_seedance26") == "own" and ai.staged(h, "fal_ltx25_fast")["cast"] == ["NILA"] and ai.staged(h, "fal_seedance26") is h
+    assert ai.route({**h, "dialogue": [say("NILA", "V.O.")]}, "fal_ltx25_fast") == "motion" and ai.route({**h, "size": "wide"}, "fal_ltx25_fast") == "motion"
+    two = {**h, "dialogue": [say("NILA"), say("ARJUN")]}; assert ai.problem(two, "fal_ltx25_fast") and not ai.problem(two, "fal_seedance26")
+    assert ai.cost(h, 4, 1080, "fal_ltx25_fast") == pytest.approx(.08 + 5.1 * .16) and ai.cost({**h, "dialogue": []}, 4, 1080, "fal_ltx25_fast") == pytest.approx(.08 + 6 * .13)
+
+
 def test_ai_provider_contract(tmp_path):
     import json
 
@@ -87,7 +96,10 @@ def test_ai_provider_contract(tmp_path):
         if r.method == "POST":
             return httpx.Response(200, json={"status_url": "https://queue.fal.run/s", "response_url": "https://queue.fal.run/r"})
         return httpx.Response(200, json={"status": "COMPLETED"}) if r.url.path == "/s" else httpx.Response(200, json={"video": {"url": "https://x.test/v.mp4"}}) if r.url.path == "/r" else httpx.Response(200, content=b"mp4")
-    c = httpx.Client(transport=httpx.MockTransport(server)); i = ai.generate("fal_ltx25_fast", "KEY", "", img, "p", 6.5, 1080, 24, "push_in", tmp_path / "o.mp4", client=c, poll=0); b = json.loads(log[0].content)
-    assert log[0].headers["authorization"] == "Key KEY" and b["duration"] == 8 and b["resolution"] == "1080p" and b["camera_motion"] == "dolly_in" and b["generate_audio"] is False and i["usd"] == pytest.approx(1.04) and (tmp_path / "o.mp4").read_bytes() == b"mp4"
+    c = httpx.Client(transport=httpx.MockTransport(server)); ai.animate("fal_ltx25_fast", "KEY", "", img, "p", 6.5, 1080, 24, "push_in", tmp_path / "o.mp4", client=c, poll=0); b = json.loads(log[0].content)
+    assert log[0].headers["authorization"] == "Key KEY" and b["duration"] == 8 and b["resolution"] == "1080p" and b["camera_motion"] == "dolly_in" and b["generate_audio"] is False and (tmp_path / "o.mp4").read_bytes() == b"mp4"
+    mp3 = tmp_path / "v.mp3"; mp3.write_bytes(b"a"); log.clear(); ai.animate("fal_ltx25_fast", "KEY", "", img, "p", 6.5, 720, 24, "static", tmp_path / "o.mp4", (), mp3, "h3", client=c, poll=0); b = json.loads(log[0].content)
+    assert log[0].url.path == "/minimax/h3-max/lip-sync/image-to-video" and b["resolution"] == "768P" and b["audio_url"].startswith("data:audio/mpeg;base64,") and b["image_url"].startswith("data:image/jpeg")
+    log.clear(); ai.animate("fal_seedance26", "KEY", "", img, "p", 6.5, 2160, 24, "static", tmp_path / "o.mp4", [img], mp3, "own", client=c, poll=0); b = json.loads(log[0].content); assert b["duration"] == "7" and b["resolution"] == "4k" and len(b["image_urls"]) == 2 and len(b["audio_urls"]) == 1
     with pytest.raises(ProviderError, match="up to"):
         ai.clip_seconds(15, "fal_ltx25_pro", 1080)

@@ -130,7 +130,7 @@ class Character(BaseModel):
     id: str = Field(max_length=40); name: str = Field(min_length=1, max_length=60); gender: Literal["female", "male"]; gender_confirmed: bool = True; age: int = Field(ge=4, le=100); description: str = Field("", max_length=2000)
     skin: str = "wheatish"; skin_rgb: list[float] | None = None; hair: str = "short"; hair_rgb: list[float] | None = None; facial_hair: str = "none"; outfit: str = "shirt"; top_rgb: list[float]; bottom_rgb: list[float]; accent_rgb: list[float]; shoe_rgb: list[float] | None = None; eyes: str = "brown"
     height: float = Field(.5, ge=0, le=1); weight: float = Field(.5, ge=0, le=1); muscle: float = Field(.5, ge=0, le=1); looseness: float = Field(.5, ge=0, le=1); grey: float | None = Field(None, ge=0, le=1); face_seed: str | None = Field(None, max_length=60); speech_speed: float = Field(1.0, ge=.6, le=1.6)
-    metadata: dict = {}; voices: dict[str, str] = {}; references: list[dict] = []; model: dict | None = None; history: list[dict] = []
+    metadata: dict = {}; voices: dict[str, str] = {}; references: list[dict] = []; photo: dict | None = None; model: dict | None = None; history: list[dict] = []
 
 
 class ProjectEdit(BaseModel):
@@ -165,7 +165,7 @@ def edit_project(pid: str, b: ProjectEdit, owner: str = Owner):
                     raise HTTPException(422, str(e)) from None
                 if l not in v["languages"]:
                     raise HTTPException(422, f"{v['name']} cannot speak {l.upper()}.")
-            for ref in c.references + ([c.model] if c.model else []):
+            for ref in c.references + [x for x in (c.model, c.photo) if x]:
                 m = db().get("media", ref.get("media", ""))
                 if not m or m["owner"] != owner or m["project"] != pid or m["key"] != ref.get("key"):
                     raise HTTPException(422, f"A picture or model attached to {c.name} is not in this film's library.")
@@ -265,6 +265,8 @@ def edit_shot(pid: str, sid: str, b: ShotEdit, owner: str = Owner):
     for k, t in CHECKS.items():
         if k in ch:
             table(ch[k], t, k)
+    if "take" in ch:
+        ch["take"] = max(0, min(999, int(ch["take"])))
     if "seconds" in ch:
         ch["seconds"] = round(max(.5, min(60.0, float(ch["seconds"]))), 2); ch["locked_seconds"] = True
     for n in ch.get("cast") or []:
@@ -464,7 +466,7 @@ def captions(mid: str, lang: str, owner: str = Owner):
 
 @api.delete("/media/{mid}", status_code=204)
 def delete_media(mid: str, owner: str = Owner):
-    m = media(mid, owner); p = PR.get(owner, m["project"]); used = [c["name"] for c in (p or {}).get("characters", []) if any(r.get("key") == m["key"] for r in c.get("references", []) + ([c["model"]] if c.get("model") else []))]
+    m = media(mid, owner); p = PR.get(owner, m["project"]); used = [c["name"] for c in (p or {}).get("characters", []) if any(r.get("key") == m["key"] for r in c.get("references", []) + [x for x in (c.get("model"), c.get("photo")) if x])]
     if used:
         raise HTTPException(409, f"This file is used by {', '.join(used)}. Remove it from the character first.")
     if p and any(q["source"] == mid for q in p["sound"]["cues"]):
