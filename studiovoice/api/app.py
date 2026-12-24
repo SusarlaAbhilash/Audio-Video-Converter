@@ -1,6 +1,7 @@
 """HTTP API and static front end. Interactive reference at /api/docs when signed in locally."""
 from __future__ import annotations
 
+import json
 import io
 import logging
 import mimetypes
@@ -115,6 +116,7 @@ def create_project(b: NewProject, owner: str = Owner):
     p = PR.create(owner, b.name)
     if b.sample:
         p = PR.save_part(p, "script", (ROOT / "samples/the_last_letter.fountain").read_text(encoding="utf-8"), script_rev=1)
+        PR.save_part(p, "translations", json.loads((ROOT / "samples/the_last_letter.translations.json").read_text(encoding="utf-8")))
     return PR.full(p)
 
 
