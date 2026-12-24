@@ -166,13 +166,22 @@ def test_photoreal_workflow_guides_the_owner(page):
     g.click("text=Try another version"); g.wait_for_timeout(1000); assert '"take": 1' in stored(g); assert all(x.startswith("422 POST") for x in g.problems), g.problems
 
 
+def loaded(g, width):
+    """The site's security policy forbids eval, which wait_for_function needs, so ask again and again instead."""
+    for _ in range(75):
+        if g.evaluate("() => document.querySelector('aside video')?.videoWidth") == width:
+            return
+        g.wait_for_timeout(200)
+    raise AssertionError("the imported clip never became playable")
+
+
 def test_importing_a_clip_from_another_app(page, tmp_path):
     """Button, picture, sound choice, speaking times, library reuse and removal, all through the page."""
     f = tmp_path / "Gemini clip.mp4"; subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=24:d=6", "-f", "lavfi", "-i", "sine=f=500:d=6", "-pix_fmt", "yuv420p", "-c:a", "aac", str(f)], check=True)
     g = page; g.set_default_timeout(15000); g.click("text=Create storyboard"); g.wait_for_selector('h1:text-is("Storyboard")'); n = g.locator(".shot").evaluate_all("e => e.findIndex(x => /^[A-Z]+: /.test(x.querySelector('p').textContent))"); card = g.locator(".shot").nth(n); card.click()
     with g.expect_file_chooser() as c:
         g.click("aside >> button:text-is('Import clip')")
-    c.value.set_files(str(f)); g.wait_for_selector("aside video"); g.wait_for_function("document.querySelector('aside video').readyState >= 1 && document.querySelector('aside video').videoWidth === 640"); g.wait_for_selector(".shot[aria-pressed=true] >> text=Imported clip"); g.wait_for_selector(".shot[aria-pressed=true] img")
+    c.value.set_files(str(f)); g.wait_for_selector("aside video"); loaded(g, 640); g.wait_for_selector(".shot[aria-pressed=true] >> text=Imported clip"); g.wait_for_selector(".shot[aria-pressed=true] img")
     if os.environ.get("STUDIOVOICE_SHOTS"):
         g.screenshot(path=os.environ["STUDIOVOICE_SHOTS"])
     assert '"sound": "clip"' in stored(g) and g.locator("aside >> text=Camera move").count() == 0
