@@ -250,7 +250,7 @@ def plan(script: str, parsed: dict | None = None, pace="normal", narrate=False, 
             "seconds": round(sum(s["seconds"] for x in out for s in x["shots"]), 1), "title": parsed["title"], "speakers": parsed["speakers"]}
 
 
-EDITABLE = {"size", "move", "height", "subject", "over", "cast", "acts", "seconds", "transition", "transition_out", "note", "lens", "side", "artwork", "prompt", "locked_seconds", "disabled", "speed", "take"}
+EDITABLE = {"size", "move", "height", "subject", "over", "cast", "acts", "seconds", "transition", "transition_out", "note", "lens", "side", "artwork", "prompt", "locked_seconds", "disabled", "speed", "take", "clip"}
 SCENE_EDITABLE = {"location", "time", "weather", "mood", "interior", "artwork", "music", "set_seed"}
 
 
@@ -260,7 +260,7 @@ def merge(old: dict | None, new: dict) -> dict:
         return new
     shots = {s["id"]: s for x in old.get("scenes", []) for s in x["shots"]}
     scenes = {x["id"]: x for x in old.get("scenes", [])}
-    kept = 0
+    kept = 0; still = {s["id"] for x in new["scenes"] for s in x["shots"]}
     for x in new["scenes"]:
         for k in (scenes.get(x["id"]) or {}).get("edited", []):
             x[k] = scenes[x["id"]][k]; x.setdefault("edited", []).append(k)
@@ -268,7 +268,7 @@ def merge(old: dict | None, new: dict) -> dict:
             o = shots.get(s["id"])
             if o and o.get("edited"):
                 x["shots"][i] = {**s, **{k: o[k] for k in o["edited"] if k in o}, "edited": o["edited"]}; kept += 1
-    new["kept_edits"] = kept
+    new["kept_edits"] = kept; new["lost_clips"] = [s["clip"]["name"] for s in shots.values() if s.get("clip") and s["id"] not in still]
     return new
 
 

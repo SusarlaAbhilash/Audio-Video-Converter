@@ -1,7 +1,7 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useId, useRef, useState } from 'react'
 import { ApiError, Dict, Job, Media, Project } from './api'
 
-export interface Studio { cat: Dict; project: Project; setProject: (f: (p: Project) => Project) => void; save: (part: Dict, now?: boolean) => void; reload: () => Promise<void>; jobs: Job[]; refreshJobs: () => Promise<void>; run: (kind: string, options?: Dict) => Promise<Job | undefined>; media: Media[]; refreshMedia: () => Promise<void>; frames: Dict<string>; status: Dict; say: (m: string, bad?: boolean) => void; shot: string | null; pick: (id: string | null) => void; settings: Dict; go: (tab: string) => void }
+export interface Studio { cat: Dict; project: Project; setProject: (f: (p: Project) => Project) => void; save: (part: Dict, now?: boolean) => void; reload: () => Promise<void>; jobs: Job[]; refreshJobs: () => Promise<void>; run: (kind: string, options?: Dict) => Promise<Job | undefined>; media: Media[]; refreshMedia: () => Promise<void>; frames: Dict<string>; refreshFrames: () => Promise<void>; status: Dict; say: (m: string, bad?: boolean) => void; shot: string | null; pick: (id: string | null) => void; settings: Dict; go: (tab: string) => void }
 export const StudioContext = createContext<Studio>(null as any)
 export const useStudio = () => useContext(StudioContext)
 

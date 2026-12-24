@@ -16,6 +16,7 @@ executed. "Stand-in" means an outside service was replaced by a fake that answer
 | 3D look | Path-traced sets, captured body motion, 17 locations, light by time of day, weather | Test renders every set; stills by eye |
 | 2D look | Inked, flat-shaded version of the same scene | Test render; stills by eye |
 | 2.5D look | Your artwork with moving depth; the built-in cast acts on top with lip-sync, or your own cut-out figures | Whole film with stand-in rendering; real stills by eye |
+| Imported clips | A video from another app replaces a shot, with its own sound or StudioVoice voices. Speaking times are found automatically and can be corrected | Real files through to checked films; every control used in Chrome. On a test clip with sea noise the found times were within 0.1 s. **Tried with made-up clips, not yet with one downloaded from Gemini** |
 | Edit | Order, trims, cut, dissolve, fade, grade, titles | Tests inspect the cut list and the pixels |
 | Sound | Score, ambience, footsteps, placed sounds, 5.1 and stereo, dialogue ducking, loudness and true-peak control | Meter checked against the ITU reference tone; tests measure the finished stems |
 | Subtitles | 23 languages as SRT and switchable tracks, optional printed subtitles. Translation needs a Sarvam key, or type the lines | Tests; Telugu shaping by eye |
@@ -24,7 +25,7 @@ executed. "Stand-in" means an outside service was replaced by a fake that answer
 | Jobs | Retry, resume, cancel, continue, daily limit, cached shots and speech | Tests kill a worker mid-shot; a real render was stopped and resumed |
 | Scale | 92 scenes, 30 characters, injected failures, through to a checked master | Test with real sound and encoding, stand-in rendering |
 | Library | Playback, download, upload, quality report, delete | API tests; pages opened in Chrome |
-| Website | All of the above | Chrome changes 128 controls one by one and fails if any does not reach the server |
+| Website | All of the above | Chrome changes over 128 controls one by one and fails if any does not reach the server |
 
 A complete film, *The Last Letter* (43 seconds, 10 shots, 3D, 720p Draft, English and Telugu), was rendered
 from script to master on a two-core machine in about 2 hours 25 minutes. It passed all 16 delivery checks and its
@@ -46,6 +47,7 @@ are now read properly, and the coast set has boats, a fishing hut and a lighthou
 ## Known limits
 
 - In the 3D, 2D and 2.5D styles characters are stylised, not photoreal. Faces are simple, hands do not grip things, and nobody touches anyone else.
+- Imported clips: StudioVoice cannot move the lips in a clip, make clips in the Gemini app for you, or remove another app's mark. A clip is enlarged when it is smaller than the film, and the quality report says so. HDR phone video is not converted and can look pale. If you rewrite a line, choose its clip again from the library.
 - Photoreal: the standard models animate one speaking face at a time, so a spoken shot is framed on its speaker. Two people speaking in one shot need the Premium model. Lips are not synced in wide shots.
 - Photoreal pictures come from an image model that uses the 3D layout as a guide. Small details such as jewellery and background props can still change between shots. Check the frames before paying for video.
 - The built-in Telugu voice borrows a Hindi voice. It is for drafts. Use Sarvam for release.

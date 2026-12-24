@@ -26,7 +26,7 @@ either can stop without harming the other.
 | `studiovoice/blender/render_shot.py` | One shot from a JSON file |
 | `studiovoice/speech/` | Voices and phoneme alignment |
 | `studiovoice/audio/` | Ambience, Foley, score, 5.1 mix, loudness |
-| `studiovoice/engines/` | 3D/2D, 2.5D artwork and AI picture engines |
+| `studiovoice/engines/` | 3D/2D, 2.5D artwork, AI picture engines, and clips imported from other apps |
 | `studiovoice/master/` | Export profiles, subtitles, encoding, quality control |
 | `studiovoice/pipeline.py`, `worker.py` | Jobs, queue, caching, recovery |
 | `studiovoice/store/` | SQLite or Firestore; disk or Cloud Storage |
@@ -38,7 +38,8 @@ either can stop without harming the other.
 1. **Snapshot.** Starting a job freezes the storyboard, cast and settings, so later edits cannot corrupt it.
 2. **Speech.** Every line is recorded and its phonemes aligned.
 3. **Plan.** Shot lengths come from the real recordings. Frame counts and times are fixed once, as integers.
-4. **Shots.** One task per shot per screen format.
+4. **Shots.** One task per shot per screen format. A shot with an imported clip is converted, not rendered, and runs on the
+   ordinary worker. If the clip keeps its own sound, its lines are skipped in step 2 and its sound joins the dialogue in step 5.
 5. **Sound.** One task per stretch of scene, as separate dialogue, music and effects in 5.1.
 6. **Subtitles.** One task per language.
 7. **Master.** Per format: trim, transitions, grade, encode, loudness, mux, quality control.

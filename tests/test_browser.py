@@ -164,3 +164,19 @@ def test_photoreal_workflow_guides_the_owner(page):
     tab(g, "Cast"); g.click("text=Cast four faces"); g.wait_for_selector("text=AI Cinema needs a provider key"); tab(g, "Storyboard"); g.wait_for_selector("text=Check these frames before making the movie"); g.click("text=Photograph all frames"); g.click(".shot >> nth=1")
     before = stored(g); g.fill('aside label:has-text("Director") + textarea, aside textarea', "Boats on wet sand"); g.locator("aside textarea").evaluate("e => e.blur()"); g.wait_for_timeout(1000); assert stored(g) != before and "Boats on wet sand" in stored(g)
     g.click("text=Try another version"); g.wait_for_timeout(1000); assert '"take": 1' in stored(g); assert all(x.startswith("422 POST") for x in g.problems), g.problems
+
+
+def test_importing_a_clip_from_another_app(page, tmp_path):
+    """Button, picture, sound choice, speaking times, library reuse and removal, all through the page."""
+    f = tmp_path / "Gemini clip.mp4"; subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=24:d=6", "-f", "lavfi", "-i", "sine=f=500:d=6", "-pix_fmt", "yuv420p", "-c:a", "aac", str(f)], check=True)
+    g = page; g.set_default_timeout(15000); g.click("text=Create storyboard"); g.wait_for_selector('h1:text-is("Storyboard")'); n = g.locator(".shot").evaluate_all("e => e.findIndex(x => /^[A-Z]+: /.test(x.querySelector('p').textContent))"); card = g.locator(".shot").nth(n); card.click()
+    with g.expect_file_chooser() as c:
+        g.click("aside >> button:text-is('Import clip')")
+    c.value.set_files(str(f)); g.wait_for_selector("aside video"); g.wait_for_function("document.querySelector('aside video').readyState >= 1 && document.querySelector('aside video').videoWidth === 640"); g.wait_for_selector(".shot[aria-pressed=true] >> text=Imported clip"); g.wait_for_selector(".shot[aria-pressed=true] img")
+    if os.environ.get("STUDIOVOICE_SHOTS"):
+        g.screenshot(path=os.environ["STUDIOVOICE_SHOTS"])
+    assert '"sound": "clip"' in stored(g) and g.locator("aside >> text=Camera move").count() == 0
+    g.get_by_label("Speaking starts (s)").fill("1.5"); g.get_by_label("Speaking starts (s)").press("Enter"); g.wait_for_timeout(1200); assert '"say": [1.5,' in stored(g)
+    assert exercise(g, skip={"Speaking starts (s)", "Leave out of the film"}) > 5; assert '"sound": "voices"' in stored(g) and '"fit": "fit"' in stored(g)
+    g.click("aside >> text=Remove clip"); g.wait_for_selector("aside >> button:text-is('Import clip')"); g.wait_for_selector("aside >> text=Camera move"); assert '"clip": null' in stored(g)
+    g.get_by_label("Or use a clip from the library").select_option(label="Gemini clip.mp4"); g.wait_for_selector("aside video"); tab(g, "Edit"); g.wait_for_selector("aside video"); tab(g, "Master"); g.wait_for_selector("text=1 imported clip"); assert not g.problems, g.problems

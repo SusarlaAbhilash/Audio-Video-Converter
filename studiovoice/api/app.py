@@ -15,13 +15,13 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from .. import pipeline as PL
 from .. import projects as PR
 from ..audio import mix, synth
 from ..config import ROOT, settings
-from ..engines import ai
+from ..engines import ai, imported
 from ..master import profile as P
 from ..master import subtitles as S
 from ..screenplay import catalog as C
@@ -61,6 +61,7 @@ async def invalid(_, e: RequestValidationError):
 
 
 @app.exception_handler(PL.Refused)
+@app.exception_handler(imported.ClipError)
 @app.exception_handler(director.TooLong)
 async def refused(_, e):
     return JSONResponse({"detail": str(e)}, 422)
@@ -259,6 +260,47 @@ def board_edit(p, fn):
     fn(b); b["seconds"] = round(sum(h["seconds"] for s in b["scenes"] for h in s["shots"] if not h.get("disabled")), 1); PR.save_json(key, b); patch("projects", p["id"], storyboard_rev=p["storyboard_rev"] + 1); return b
 
 
+class ClipEdit(BaseModel):
+    model_config = {"extra": "forbid"}
+    media: str = Field(max_length=60); sound: Literal["clip", "voices"] | None = None; fit: Literal["fill", "fit"] | None = None; gain: float | None = Field(None, ge=-18, le=18); say: tuple[float, float] | None = None
+
+
+def attach_clip(p: dict, sid: str, want: Any, owner: str) -> dict | None:
+    """Turn what the browser asks for into a checked clip record. Paths and lengths come from the file, never from the request."""
+    shot = next((h for s in (PR.load_json(f"projects/{p['id']}/storyboard.json") or {"scenes": []})["scenes"] for h in s["shots"] if h["id"] == sid), None)
+    if not shot:
+        raise HTTPException(404, "That shot no longer exists. Reload the storyboard.")
+    if want is None:
+        return None
+    try:
+        b = ClipEdit.model_validate(want)
+    except ValidationError as e:
+        x = e.errors()[0]; raise HTTPException(422, f"clip.{'.'.join(map(str, x['loc']))}: {x['msg']}") from None
+    m = db().get("media", b.media); old = shot.get("clip")
+    if not m or m["owner"] != owner or m["project"] != p["id"] or m["kind"] != "video" or m["meta"].get("role") != "upload":
+        raise HTTPException(422, "Choose a video that you uploaded to this film.")
+    with tempfile.TemporaryDirectory() as t:
+        f = Path(t) / ("clip" + Path(m["key"]).suffix); same = old and old["media"] == b.media
+        if not same or (b.fit and b.fit != old["fit"]):
+            if not blobs().exists(m["key"]):
+                raise HTTPException(422, "That video is no longer in the library. Import it again.")
+            blobs().get(m["key"], f)
+        clip = dict(old) if same else imported.describe(f, m); clip.update({k: v for k, v in b.model_dump(exclude={"media"}).items() if v is not None})
+        if clip["sound"] == "clip" and not clip["has_sound"]:
+            raise HTTPException(422, "This clip has no sound of its own. Keep the StudioVoice voices for this shot.")
+        a, z = (max(0.0, min(clip["seconds"], float(x))) for x in clip["say"])
+        if z - a < .2:
+            raise HTTPException(422, "Speaking must end after it starts, inside the clip.")
+        clip["say"] = [round(a, 2), round(z, 2)]
+        if not old:
+            clip["before"] = [shot["seconds"], bool(shot.get("locked_seconds"))]
+        elif not same:
+            clip["before"] = old.get("before")
+        if f.exists():
+            PL.clip_frame(p["id"], {**shot, "clip": clip}, f)
+    return clip
+
+
 @api.patch("/projects/{pid}/shots/{sid}")
 def edit_shot(pid: str, sid: str, b: ShotEdit, owner: str = Owner):
     p = project(pid, owner); ch = {k: v for k, v in b.changes.items() if k in director.EDITABLE}; names = {c["name"] for c in p["characters"]}
@@ -269,6 +311,8 @@ def edit_shot(pid: str, sid: str, b: ShotEdit, owner: str = Owner):
         ch["take"] = max(0, min(999, int(ch["take"])))
     if "seconds" in ch:
         ch["seconds"] = round(max(.5, min(60.0, float(ch["seconds"]))), 2); ch["locked_seconds"] = True
+    if "clip" in ch:
+        ch["clip"] = attach_clip(p, sid, ch["clip"], owner)
     for n in ch.get("cast") or []:
         table(n, names, "character")
     for k in ("subject", "over"):
@@ -282,12 +326,22 @@ def edit_shot(pid: str, sid: str, b: ShotEdit, owner: str = Owner):
         for s in board["scenes"]:
             for h in s["shots"]:
                 if h["id"] == sid:
+                    old, clip = h.get("clip"), ch.get("clip", h.get("clip"))
+                    if clip and (not old or old["media"] != clip["media"]) and "seconds" not in ch:
+                        ch.update(seconds=round(clip["seconds"], 2), locked_seconds=True)
+                    if old and "clip" in ch and not clip and old.get("before"):
+                        ch["seconds"], ch["locked_seconds"] = old["before"]
+                    if clip:                                # a clip cannot run longer than it is, or than it can be slowed
+                        ch["seconds"] = round(min(ch.get("seconds", h["seconds"]), clip["seconds"] * (1 if clip["sound"] == "clip" else imported.MAX_SLOW)), 2)
                     h.update(ch); h["edited"] = sorted(set(h.get("edited", [])) | set(ch)); got.append(h)
                     for n in h["cast"]:
                         h["acts"].setdefault(n, {"clip": "idle", "emotion": "neutral"})
         if not got:
             raise HTTPException(404, "That shot no longer exists. Reload the storyboard.")
-    board_edit(p, fn); return got[0]
+    board_edit(p, fn)
+    if "clip" in ch and not ch["clip"]:
+        PL.set_frame(pid, sid, None)                        # the old drawing no longer matches: draw it again
+    return got[0]
 
 
 @api.patch("/projects/{pid}/scenes/{sid}")
@@ -473,6 +527,8 @@ def delete_media(mid: str, owner: str = Owner):
         raise HTTPException(409, "This sound is used in the mix. Remove the cue first.")
     if any(s.get("artwork") == m["key"] for s in (PR.load_json(f"projects/{m['project']}/storyboard.json") or {"scenes": []})["scenes"]):
         raise HTTPException(409, "This picture is a scene background. Change that scene first.")
+    if m["kind"] == "video" and (at := [f"{s['index']}.{h['index']}" for s in (PR.load_json(f"projects/{m['project']}/storyboard.json") or {"scenes": []})["scenes"] for h in s["shots"] if (h.get("clip") or {}).get("media") == mid]):
+        raise HTTPException(409, f"This clip is used in shot {', '.join(at)}. Remove it from the shot first.")
     db().delete("media", mid); blobs().delete(m["key"]); return Response(status_code=204)
 
 

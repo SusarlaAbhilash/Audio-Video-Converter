@@ -37,6 +37,18 @@ python -m studiovoice.worker                       # terminal 2
 
 Open http://localhost:8080 and choose **Open the sample film**.
 
+## Use clips from Gemini, another app or a phone
+
+StudioVoice can finish a film whose pictures were made elsewhere, at no cost for the picture.
+
+1. Create the storyboard, then make a clip for a shot in the other app and download it.
+2. On **Storyboard** or **Edit**, select the shot and press **Import clip** (MP4, MOV, WebM or MKV, up to 60 seconds).
+3. Choose the sound. **The clip's own sound** suits a person talking on screen: the line is not recorded again.
+   **StudioVoice voices** plays the clip silently, best when nobody's lips can be seen.
+4. If someone talks in the clip, check **Speaking starts** and **ends**. Subtitles use these times.
+
+Imported shots can be mixed with 3D, 2D and AI Cinema shots in one film. They need no renderer and no paid key.
+
 ## Tests
 
 ```bash

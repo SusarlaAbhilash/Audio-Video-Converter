@@ -24,7 +24,7 @@ from . import projects as PR
 from .audio import mix as M
 from .audio import score, synth
 from .config import settings
-from .engines import ai, blender3d, multiplane
+from .engines import ai, blender3d, imported, multiplane
 from .master import media as MD
 from .master import profile as P
 from .master import subtitles as S
@@ -85,18 +85,20 @@ def speech_key(project, d, lex, sarvam):
 def estimate(project: dict, options: dict, board: dict) -> dict:
     """Time and money before anything starts, calibrated from this server's own finished renders."""
     prof = P.normalize(options); look = options.get("look", "realistic"); st = db().get("stats", "render") or {}; rate = st.get(look) or {"realistic": 1.75, "2d": 1.4, "artwork": .45, "ai": 0}[look]
-    secs = sum(h["seconds"] for _, h in timeline(board, project["edit"])); total = 0.0
+    cut = timeline(board, project["edit"]); film = sum(h["seconds"] for _, h in cut); secs = sum(h["seconds"] for _, h in cut if not h.get("clip")); total = 0.0
     for o in prof["outputs"]:
         w, h = P.render_size(prof, o); spp = P.samples(prof, look) if look in ("realistic", "2d") else 1; total += secs * prof["fps"] * (w * h / 1e6 * (spp + 1.5) * rate + (.35 if look != "artwork" else .02)) / (2 if look == "2d" else 1)
     usd = 0.0
     if look == "ai":
         total = secs * 9; prov = owner_settings(project["owner"]).get("ai_provider", "fal_ltx25_fast")
-        for _, h in timeline(board, project["edit"]):
+        for _, h in cut:
+            if h.get("clip"):
+                continue
             try:
                 usd += ai.cost(h, h["seconds"], prof["outputs"][0]["height"], prov) * len(prof["outputs"])
             except V.ProviderError:
                 pass
-    return {"film_seconds": round(secs, 1), "render_seconds": round(total + secs * .8), "usd": round(usd, 2), "calibrated": bool(st.get(look)), "shots": len(timeline(board, project["edit"])), "outputs": prof["outputs"]}
+    return {"film_seconds": round(film, 1), "render_seconds": round(total + film * .8 + (film - secs) * .6 * len(prof["outputs"])), "usd": round(usd, 2), "calibrated": bool(st.get(look)), "shots": len(cut), "imported": sum(bool(h.get("clip")) for _, h in cut), "outputs": prof["outputs"]}
 
 
 def ai_spent(owner) -> float:
@@ -133,6 +135,8 @@ def submit(owner: str, project: dict, kind: str, options: dict) -> dict:
     if kind in ("movie", "audio"):
         for _, h in clips:
             for d in h["dialogue"]:
+                if kind == "movie" and d in imported.own_lines(h):
+                    continue                                # spoken in the imported clip
                 vid = voice_of(full, d["speaker"], d["language"], sarvam); v = V.get(vid)
                 if d["language"] not in v["languages"]:
                     raise Refused(f"{d['speaker']} speaks {d['language'].upper()} but the assigned voice “{v['name']}” cannot. Pick another voice on the Cast page.")
@@ -143,18 +147,23 @@ def submit(owner: str, project: dict, kind: str, options: dict) -> dict:
     if kind == "movie":
         if not clips:
             raise Refused("Every shot is switched off in the edit.")
-        if look == "artwork" and any(not s.get("artwork") for s, _ in clips):
-            bad = next(s for s, _ in clips if not s.get("artwork")); raise Refused(f"Scene {bad['index']} has no background artwork. Upload it on the storyboard, or choose the 3D or 2D look.")
+        for sc, h in clips:
+            if h.get("clip") and not blobs().exists(h["clip"]["key"]):
+                raise Refused(f"The imported clip for shot {sc['index']}.{h['index']} is no longer in the library. Import it again or remove it from the shot.")
+        if look == "artwork" and any(not s.get("artwork") and not h.get("clip") for s, h in clips):
+            bad = next(s for s, h in clips if not s.get("artwork") and not h.get("clip")); raise Refused(f"Scene {bad['index']} has no background artwork. Upload it on the storyboard, or choose the 3D or 2D look.")
         if look == "ai":
             prov = cfg.get("ai_provider", "fal_ltx25_fast"); need = 0.0
-            for sc, h in clips:
+            made = [(sc, h) for sc, h in clips if not h.get("clip")]
+            for sc, h in made:
                 if why := ai.problem(h, prov):
                     raise Refused(f"Shot {sc['index']}.{h['index']} {why}.")
                 try:
                     need += ai.cost(h, h["seconds"], prof["outputs"][0]["height"], prov) * len(prof["outputs"])
                 except V.ProviderError as e:
                     raise Refused(f"Shot {sc['index']}.{h['index']}: {e}") from None
-            ai_ready(owner, cfg, need, full, [h for _, h in clips], prof)
+            if made:
+                ai_ready(owner, cfg, need, full, [h for _, h in made], prof)
         for l in subs:
             if l not in S.LANGUAGES:
                 raise Refused(f"Unknown subtitle language “{l}”.")
@@ -162,9 +171,11 @@ def submit(owner: str, project: dict, kind: str, options: dict) -> dict:
             if missing and not sarvam:
                 raise Refused(f"{S.LANGUAGES[l][0]} subtitles need {len(missing)} translated line{'s' if len(missing) > 1 else ''}. Add your Sarvam API key in Settings, type them on the Subtitles page, or untick {S.LANGUAGES[l][0]}.")
     if look == "ai" and kind == "previews":
-        want = set(options.get("shots") or []); some = [h for _, h in clips if not want or h["id"] in want]; prof = P.normalize({**full["master"], "companion": False}); ai_ready(owner, cfg, len(some) * ai.IMAGE["usd"]["2K"], full, some, prof)
-    if look == "ai" and kind == "still":
-        ai_ready(owner, cfg, ai.IMAGE["usd"]["4K"], full, [h for s in board["scenes"] for h in s["shots"] if h["id"] == options.get("shot")], prof)
+        want = set(options.get("shots") or []); some = [h for _, h in clips if (not want or h["id"] in want) and not h.get("clip")]; prof = P.normalize({**full["master"], "companion": False})
+        if some:
+            ai_ready(owner, cfg, len(some) * ai.IMAGE["usd"]["2K"], full, some, prof)
+    if look == "ai" and kind == "still" and (some := [h for s in board["scenes"] for h in s["shots"] if h["id"] == options.get("shot") and not h.get("clip")]):
+        ai_ready(owner, cfg, ai.IMAGE["usd"]["4K"], full, some, prof)
     if look == "ai" and kind == "portrait":
         ai_ready(owner, cfg, int(options.get("count", 1)) * ai.IMAGE["usd"]["2K"])
     jid = new_id("j")
@@ -210,7 +221,7 @@ def snapshot(job) -> dict:
 def start_stage(job: dict, stage: str, snap: dict | None = None):
     snap = snap or snapshot(job); clips = timeline(snap["storyboard"], snap["edit"]) if snap.get("storyboard") else []; o = snap["options"]
     if stage == "speech":
-        refs = [{"line": d["id"]} for _, h in clips for d in h["dialogue"] if job["kind"] == "movie" or o.get("narration", True) or d["speaker"] != "NARRATOR"]
+        refs = [{"line": d["id"]} for _, h in clips for d in h["dialogue"] if (d not in imported.own_lines(h) if job["kind"] == "movie" else o.get("narration", True) or d["speaker"] != "NARRATOR")]
     elif stage == "shots":
         plan(job, snap); refs = [{"shot": h["id"], "aspect": a["aspect"]} for a in snap["profile"]["outputs"] for _, h in clips]
     elif stage == "sound":
@@ -227,10 +238,11 @@ def start_stage(job: dict, stage: str, snap: dict | None = None):
         refs = [{}]
     if not refs:
         return advance(job["id"], stage)
+    ready = {h["id"] for _, h in clips if h.get("clip")}      # imported shots need no renderer
     patch("jobs", job["id"], **{"stage": stage, "total": {**job["total"], stage: len(refs)}, "stage_started": now()})
     for n, r in enumerate(refs):
         tid = f"{job['id']}-{stage}-{n:05d}"
-        pool = "ai" if stage in ("shots", "preview", "still", "portrait") and o["look"] == "ai" else POOL.get(stage, "cpu")
+        pool = "cpu" if (r.get("shot") or (o.get("shot") if stage == "still" else None)) in ready else "ai" if stage in ("shots", "preview", "still", "portrait") and o["look"] == "ai" else POOL.get(stage, "cpu")
         db().create("tasks", tid, {"id": tid, "job": job["id"], "project": job["project"], "stage": stage, "pool": pool, "ref": r, "status": "queued", "attempt": 0, "created": now() + n / 1000, "progress": 0})
 
 
@@ -250,10 +262,15 @@ def plan(job: dict, snap: dict):
         n = int(3.6 * fps); titles.append({"kind": "opening", "start": 0, "frames": n}); cur = n
     for k, (s, h) in enumerate(clips):
         at, lines = (.22 if h["dialogue"] else 0), {}
+        said = imported.spoken(h)
         for d in h["dialogue"]:
+            if d["id"] in said:                              # spoken in the imported clip
+                lines[d["id"]] = said[d["id"]]; at = max(at, said[d["id"]]["at"] + said[d["id"]]["seconds"] + pause); continue
             c = db().get("cache", speech_key(snap, d, snap["lexicon"], snap["sarvam"])[0]); lines[d["id"]] = {"at": round(at, 3), "seconds": c["seconds"]}; at += c["seconds"] + pause
-        natural = at - (pause if h["dialogue"] else 0) + (.38 if h["dialogue"] else 0)
+        natural = at - (pause if h["dialogue"] else 0) + (.38 if h["dialogue"] and len(said) < len(h["dialogue"]) else 0)
         secs = max(natural, h["seconds"] if (h.get("locked_seconds") or not h["dialogue"]) else 0); secs = max(.8, secs)
+        if said and len(said) == len(h["dialogue"]):
+            secs = max(imported.MIN_SECONDS, min(h["seconds"], h["clip"]["seconds"]))
         full = int(math.ceil(secs * fps)); a, z = (trims.get(h["id"]) or [0, 0]); ia = min(int(a * fps), full - 6); oa = max(ia + 6, full - int(z * fps))
         dis = 0
         if k and (h.get("transition") == "dissolve" or clips[k - 1][1].get("transition_out") == "dissolve"):
@@ -436,7 +453,10 @@ def artwork_frames(spec, folder, resolve, on_frame=lambda a, b: None, cancelled=
 
 
 def do_shots(c: Ctx):
-    snap, o = c.snap, c.snap["options"]; look = o["look"]; scene, shot = c.shot(c.task["ref"]["shot"]); plan_ = PR.load_json(c.jobkey("plan.json")); clip = next(x for x in plan_["clips"] if x["shot"] == shot["id"]); prof = snap["profile"]; out = next(x for x in prof["outputs"] if x["aspect"] == c.task["ref"]["aspect"]); fps = prof["fps"]; w, h = P.render_size(prof, out); lines = line_map(snap, clip, shot); secs = clip["frames"] / fps
+    snap, o = c.snap, c.snap["options"]; look = o["look"]; scene, shot = c.shot(c.task["ref"]["shot"]); plan_ = PR.load_json(c.jobkey("plan.json")); clip = next(x for x in plan_["clips"] if x["shot"] == shot["id"]); prof = snap["profile"]; out = next(x for x in prof["outputs"] if x["aspect"] == c.task["ref"]["aspect"]); fps = prof["fps"]
+    if shot.get("clip"):
+        return imported_shot(c, shot, clip, out, fps)
+    w, h = P.render_size(prof, out); lines = line_map(snap, clip, shot); secs = clip["frames"] / fps
     kind = shot.get("engine") or look
     if kind == "ai":
         return ai_shot(c, scene, shot, clip, out, lines, secs)
@@ -451,6 +471,33 @@ def do_shots(c: Ctx):
         if n - before > 20:
             calibrate(look, took / (n - before), w * h / 1e6, spec["samples"] if kind != "artwork" else 1)
     patch("tasks", c.task["id"], result=key)
+
+
+def imported_shot(c, shot, clip, out, fps):
+    own = shot["clip"]; key = digest("imported", imported.VERSION, own["key"], own["fit"], own["sound"] == "clip", own["seconds"], clip["frames"], fps, out["width"], out["height"]); rec = f"cache/shots/{key}.mp4"
+    if not (db().get("cache", key) and blobs().exists(rec)):
+        f = c.work / "imported.mp4"; slow = imported.film(c.fetch(own["key"]), own, out["width"], out["height"], fps, clip["frames"], f, c.cancelled); blobs().put(rec, f)
+        db().put("cache", key, {"id": key, "kind": "shot", "key": rec, "fps": fps, "frames": clip["frames"], "native": own["fps"] >= fps - .1 and slow <= 1.02, "crop": True, "imported": {"width": own["width"], "height": own["height"], "slowed": slow}, "created": now()})
+    patch("tasks", c.task["id"], result=key)
+
+
+def clip_frame(pid: str, shot: dict, path: Path, aspect="16:9") -> str:
+    """Storyboard picture of an imported shot, made the moment it is attached."""
+    own = shot["clip"]; rec = f"projects/{pid}/previews/{digest('clip', imported.VERSION, own['key'], own['fit'], aspect)}.jpg"
+    if not blobs().exists(rec):
+        jpg = Path(path).with_name(f"frame-{new_id('f')}.jpg"); imported.picture(path, own, .4, *imported.shape(aspect, 360), jpg); blobs().put(rec, jpg); jpg.unlink(missing_ok=True)
+    set_frame(pid, shot["id"], rec); return rec
+
+
+def set_frame(pid: str, sid: str, rec: str | None):
+    def fn(d):
+        d = d or {"id": pid, "project": pid, "frames": {}}
+        if rec:
+            d["frames"][sid] = rec
+        else:
+            d["frames"].pop(sid, None)
+        return d
+    db().update("previews", pid, fn)
 
 
 def calibrate(look, per_frame, mp, spp):
@@ -479,7 +526,7 @@ def pay(c, usd: float, fn):
 def ai_frame(c, scene, shot, aspect: str, base: str, size="2K", anchor=True) -> Path:
     """The photoreal opening frame of a shot: 16:9, with the wanted screen shape inside it. Made once, then reused."""
     snap = c.snap; prov = snap["ai_provider"]; st = ai.staged(shot, prov); guide = blender3d.build_spec(snap, scene, st, "realistic", 1024, 576, "16:9", 24, 12, shot["seconds"], {}); guide["contain"] = P.ASPECTS[aspect][1]; guide["frames"] = [max(1, int(shot["seconds"] * 24 * .12))]
-    photo = {x["name"]: x["photo"]["key"] for x in snap["characters"] if x.get("photo")}; faces = [n for n in st["cast"] if n in photo][:6]; first = scene["shots"][0]; lead = anchor and first["id"] != shot["id"]; same = aspect != base or size != "2K"      # other shapes and sizes are matched to the approved frame
+    photo = {x["name"]: x["photo"]["key"] for x in snap["characters"] if x.get("photo")}; faces = [n for n in st["cast"] if n in photo][:6]; first = next((x for x in scene["shots"] if not x.get("clip")), shot); lead = anchor and first["id"] != shot["id"]; same = aspect != base or size != "2K"      # other shapes and sizes are matched to the approved frame
     key = digest("aiframe", ai.VERSION, guide, ai.frame_prompt(snap, scene, st, faces, False, False), [photo[n] for n in faces], shot.get("take", 0), size, "" if not same else base); rec = f"cache/frames/{key}.png"
     with LOCKS.setdefault(key, threading.Lock()):                # two screen shapes of one shot may ask together
         if not blobs().exists(rec):
@@ -526,8 +573,19 @@ def do_sound(c: Ctx):
     D, E, U = (np.zeros((n, 6), np.float32) for _ in range(3)); spans, seed = [], zlib.crc32(scene["id"].encode())
     vo = np.zeros((n, 6), np.float32)
     for cl in clips:
-        _, h = c.shot(cl["shot"])
+        _, h = c.shot(cl["shot"]); said = imported.own_lines(h)
+        if h.get("clip") and h["clip"]["sound"] == "clip":
+            begin = cl["in"] / fps; dur = (cl["out"] - cl["in"]) / fps; x = imported.sound(c.fetch(h["clip"]["key"]), h["clip"], begin, dur, bool(said)); nx = next((q["dissolve"] for q in plan_["clips"] if q["start"] > cl["start"]), 0)
+            for k, edge in ((cl["dissolve"], slice(None)), (nx, slice(None, None, -1))):       # follow the picture's dissolves, never click at a cut
+                m = min(len(x), max(int(.012 * M.SR), int(k / fps * M.SR))); x[edge][:m] *= np.linspace(0, 1, m, dtype=np.float32)[:, None] ** .5
+            M.place(vo if said else E, x, cl["start"] / fps - t0, so.get("dialogue_gain", 0) if said else so.get("foley_gain", 0))
+            for d in said:
+                q = cl["lines"][d["id"]]; a = max(0.0, q["at"] - begin); b = min(dur, q["at"] + q["seconds"] - begin)
+                if b > a:
+                    spans.append([cl["start"] / fps + a, cl["start"] / fps + b])
         for d in h["dialogue"]:
+            if d in said:
+                continue
             e = db().get("cache", speech_key(snap, d, snap["lexicon"], snap["sarvam"])[0]); x, _ = sf.read(c.fetch(e["key"]), dtype="float32"); at = cl["start"] / fps - t0 + cl["lines"][d["id"]]["at"] - cl["in"] / fps
             if at < 0:
                 x = x[int(-at * M.SR):]; at = 0
@@ -545,7 +603,10 @@ def do_sound(c: Ctx):
     if so.get("foley", True):
         rng = np.random.default_rng(seed); surf = "wet" if scene.get("weather") == "rain" and not loc[1] else {"village": "earth", "field": "earth", "forest": "earth", "park": "earth", "beach": "soft"}.get(scene["location"], "hard")
         for cl in clips:
-            _, h = c.shot(cl["shot"]); base = cl["start"] / fps - t0; dur = (cl["out"] - cl["in"]) / fps
+            _, h = c.shot(cl["shot"])
+            if h.get("clip"):
+                continue                                    # footsteps would not match somebody else's picture
+            base = cl["start"] / fps - t0; dur = (cl["out"] - cl["in"]) / fps
             for who, a in h["acts"].items():
                 if who not in h["cast"]:
                     continue
@@ -668,7 +729,7 @@ def do_master(c: Ctx):
     langs = snap["options"]["subtitles"]; st = [(c.fetch(c.jobkey(f"subs/{l}.srt")), S.LANGUAGES[l][2], S.LANGUAGES[l][0]) for l in langs]; st = [x for x in st if x[0].stat().st_size > 0]
     final = c.work / "master.mp4"; MD.mux(silent, tr, st, {"title": c.job["title"], "encoder": "StudioVoice", "comment": f"{P.QUALITY[prof['quality']][0]} · {C.LOOKS[snap['options']['look']]}"}, final); lead = "surround" if prof["tracks"][0]["channels"] == 6 else "stereo"; iw, ih = P.render_size(prof, out)
     rep = MD.qc(final, {"width": w, "height": h, "codec": prof["codec"], "fps": fps, "tracks": prof["tracks"], "subtitles": [x[1] for x in st], "seconds": plan_["frames"] / fps, "loudness": target, "loudness_mode": mode, "peak": ceil, "dialogue_lufs": audio[lead + "_lufs"] if mode == "dialogue" else None, "black_ok": black})
-    native = all(i["fps"] >= fps - .01 for i in info.values()); rep["picture"] = {"rendered_at": f"{iw}×{ih}", "delivered_at": f"{w}×{h}", "upscaled": iw < w, "frame_rate": "native" if native else "motion-interpolated", "look": snap["options"]["look"]}; rep["sound"] = {"target": M.TARGET_LABELS[prof["loudness"]], "stereo_lufs": audio["stereo_lufs"], "surround_lufs": audio["surround_lufs"]}
+    native = all(i["fps"] >= fps - .01 and (i.get("native", True) or "imported" not in i) for i in info.values()); brought = [i["imported"] for i in info.values() if i.get("imported")]; rep["picture"] = {"rendered_at": f"{iw}×{ih}", "delivered_at": f"{w}×{h}", "upscaled": iw < w, "frame_rate": "native" if native else "motion-interpolated", "look": snap["options"]["look"], **({"imported_shots": len(brought), "imported_size": min((f"{x['width']}×{x['height']}" for x in brought), key=lambda t: int(t.split("×")[1])), "imported_enlarged": any(max(w / x["width"], h / x["height"]) > 1.01 for x in brought)} if brought else {})}; rep["sound"] = {"target": M.TARGET_LABELS[prof["loudness"]], "stereo_lufs": audio["stereo_lufs"], "surround_lufs": audio["surround_lufs"]}
     proxy = None
     if prof["codec"] != "h264" or prof["tracks"][0]["codec"] != "aac":   # browsers cannot play HEVC/AC-3 reliably
         pf = c.work / "proxy.mp4"; MD.run([*MD.FF, "-i", silent, "-i", audio["stereo"], "-map", "0:v:0", "-map", "1:a:0", "-vf", "scale='min(1280,iw)':-2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", pf]); proxy = c.jobkey(f"proxy-{out['aspect'].replace(':', 'x').replace('.', '-')}.mp4"); blobs().put(proxy, pf)
@@ -707,6 +768,9 @@ def still_frames(c, spec, out_name, w, h):
 
 
 def do_preview(c: Ctx):
+    _, shot = c.shot(c.task["ref"]["shot"])
+    if shot.get("clip"):
+        clip_frame(c.job["project"], shot, c.fetch(shot["clip"]["key"])); return
     if c.snap["options"]["look"] == "ai":
         return ai_preview(c)
     snap = c.snap; scene, shot = c.shot(c.task["ref"]["shot"]); look = snap["options"]["look"]; k = "2d" if look == "2d" else "realistic"; spec = blender3d.build_spec(snap, scene, shot, k, 512, 288, "16:9", 24, 8 if k != "2d" else 6, shot["seconds"], {})
@@ -733,8 +797,10 @@ def ai_preview(c):
 
 
 def do_still(c: Ctx):
-    snap = c.snap; o = snap["options"]; scene, shot = c.shot(o["shot"]); out = snap["profile"]["outputs"][0]; look = o["look"] if o["look"] != "ai" else "realistic"; k = "2d" if look == "2d" else "realistic"; spec = blender3d.build_spec(snap, scene, shot, k, out["width"], out["height"], out["aspect"], 24, {"draft": 16, "standard": 64, "final": 192}[snap["profile"]["quality"]] if k != "2d" else 16, shot["seconds"], {}); spec["frames"] = [max(1, min(int(shot["seconds"] * 24), int(float(o.get("at", .5)) * shot["seconds"] * 24)))]
-    if o["look"] == "ai":
+    snap = c.snap; o = snap["options"]; scene, shot = c.shot(o["shot"]); out = snap["profile"]["outputs"][0]; own = shot.get("clip"); look = o["look"] if o["look"] != "ai" else "realistic"; k = "2d" if look == "2d" else "realistic"; spec = blender3d.build_spec(snap, scene, shot, k, out["width"], out["height"], out["aspect"], 24, {"draft": 16, "standard": 64, "final": 192}[snap["profile"]["quality"]] if k != "2d" else 16, shot["seconds"], {}); spec["frames"] = [max(1, min(int(shot["seconds"] * 24), int(float(o.get("at", .5)) * shot["seconds"] * 24)))]
+    if own:
+        png = c.work / "clip-still.png"; imported.picture(c.fetch(own["key"]), own, float(o.get("at", .5)), out["width"], out["height"], png)
+    elif o["look"] == "ai":
         big = c.work / "ai-still.png"; MD.run([*MD.FF, "-i", ai_frame(c, scene, shot, out["aspect"], out["aspect"], "4K" if out["height"] > 1440 else "2K"), "-vf", MD.conform(out["width"], out["height"], 24, "fill")[1], big]); png = big
     elif look == "artwork":
         spec = with_figures(spec, snap, scene); folder = c.work / "still"; artwork_frames(spec, folder, c.fetch); png = folder / f"f{spec['frames'][0]:06d}.png"
