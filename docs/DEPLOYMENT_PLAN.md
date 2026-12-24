@@ -36,7 +36,7 @@ database would remove even that possibility.
 - The daily limit counts shot rendering. Sound and mastering are extra and short beside it.
 - **I cannot see how much of the ₹26,000 is already spent.** Check that first. Do not run both workers at their limits.
 
-A one-minute Draft film would take roughly 1 to 2 hours on the processor worker, about ₹60 to ₹120. This is an
+A one-minute Draft film would take roughly 1 to 3 hours on the processor worker, about ₹60 to ₹175. This is an
 estimate from a two-core test machine. The first real shot will replace it with a measurement.
 
 ## Order of work

@@ -26,6 +26,10 @@ executed. "Stand-in" means an outside service was replaced by a fake that answer
 | Library | Playback, download, upload, quality report, delete | API tests; pages opened in Chrome |
 | Website | All of the above | Chrome changes 128 controls one by one and fails if any does not reach the server |
 
+A complete film, *The Last Letter* (43 seconds, 10 shots, 3D, 720p Draft, English and Telugu), was rendered
+from script to master on a two-core machine in about 2 hours 25 minutes. It passed all 16 delivery checks and its
+frames were looked at. GitHub also starts both containers and makes a real frame and voice track in them on every push.
+
 ## Works in tests, never run against the live service
 
 | Item | What is missing |
@@ -41,7 +45,7 @@ executed. "Stand-in" means an outside service was replaced by a fake that answer
 - Characters are stylised. Faces are simple, hands do not grip things, and nobody touches anyone else.
 - **AI Cinema does not lip-sync.** The model moves the picture without hearing the line. Use 3D, 2D or 2.5D for dialogue.
 - The built-in Telugu voice borrows a Hindi voice. It is for drafts. Use Sarvam for release.
-- A processor alone is slow: about 6 seconds a frame at Draft quality on two cores, so roughly 2.5 hours for a minute of film.
+- A processor alone is slow: 5 to 12 seconds a frame at Draft quality on two cores, so roughly 2 to 5 hours for a minute of film. Rain at night is slowest.
 - Draft quality renders at two thirds of the size and enlarges it. The quality report says so.
 - 4K sizes are tested for the picture plan and stills logic only. No complete 4K film has been rendered; expect it to need the GPU worker.
 - 60 FPS in 3D is rendered at 60. It has not been watched at full length.
