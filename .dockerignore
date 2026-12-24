@@ -1,0 +1,8 @@
+.git
+var
+models
+web/node_modules
+web/dist
+**/__pycache__
+tests
+docs

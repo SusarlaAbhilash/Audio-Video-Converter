@@ -1,0 +1,193 @@
+{
+ "joints": [
+  "Hips",
+  "LHipJoint",
+  "LeftUpLeg",
+  "LeftLeg",
+  "LeftFoot",
+  "LeftToeBase",
+  "RHipJoint",
+  "RightUpLeg",
+  "RightLeg",
+  "RightFoot",
+  "RightToeBase",
+  "LowerBack",
+  "Spine",
+  "Spine1",
+  "Neck",
+  "Neck1",
+  "Head",
+  "LeftShoulder",
+  "LeftArm",
+  "LeftForeArm",
+  "LeftHand",
+  "LeftFingerBase",
+  "LeftHandIndex1",
+  "LThumb",
+  "RightShoulder",
+  "RightArm",
+  "RightForeArm",
+  "RightHand",
+  "RightFingerBase",
+  "RightHandIndex1",
+  "RThumb"
+ ],
+ "clips": {
+  "walk": {
+   "trial": "07_01",
+   "frames": 73,
+   "fps": 30,
+   "loop": true
+  },
+  "walk_slow": {
+   "trial": "07_04",
+   "frames": 106,
+   "fps": 30,
+   "loop": true
+  },
+  "walk_brisk": {
+   "trial": "07_12",
+   "frames": 60,
+   "fps": 30,
+   "loop": true
+  },
+  "walk_sad": {
+   "trial": "91_13",
+   "frames": 240,
+   "fps": 30,
+   "loop": true
+  },
+  "walk_scared": {
+   "trial": "91_32",
+   "frames": 240,
+   "fps": 30,
+   "loop": true
+  },
+  "run": {
+   "trial": "09_01",
+   "frames": 34,
+   "fps": 30,
+   "loop": true
+  },
+  "idle": {
+   "trial": "111_28",
+   "frames": 462,
+   "fps": 30,
+   "loop": false
+  },
+  "idle_wait": {
+   "trial": "40_11",
+   "frames": 720,
+   "fps": 30,
+   "loop": false
+  },
+  "idle_shift": {
+   "trial": "141_20",
+   "frames": 161,
+   "fps": 30,
+   "loop": false
+  },
+  "look_around": {
+   "trial": "77_01",
+   "frames": 258,
+   "fps": 30,
+   "loop": false
+  },
+  "talk_a": {
+   "trial": "18_08",
+   "frames": 513,
+   "fps": 30,
+   "loop": false
+  },
+  "talk_b": {
+   "trial": "19_08",
+   "frames": 513,
+   "fps": 30,
+   "loop": false
+  },
+  "argue_a": {
+   "trial": "18_10",
+   "frames": 442,
+   "fps": 30,
+   "loop": false
+  },
+  "argue_b": {
+   "trial": "19_10",
+   "frames": 442,
+   "fps": 30,
+   "loop": false
+  },
+  "argue_c": {
+   "trial": "18_11",
+   "frames": 469,
+   "fps": 30,
+   "loop": false
+  },
+  "laugh": {
+   "trial": "13_14",
+   "frames": 465,
+   "fps": 30,
+   "loop": false
+  },
+  "sit": {
+   "trial": "13_04",
+   "frames": 540,
+   "fps": 30,
+   "loop": false
+  },
+  "sit_think": {
+   "trial": "14_30",
+   "frames": 540,
+   "fps": 30,
+   "loop": false
+  },
+  "sit_grief": {
+   "trial": "22_03",
+   "frames": 143,
+   "fps": 30,
+   "loop": false
+  },
+  "wave_point": {
+   "trial": "13_27",
+   "frames": 570,
+   "fps": 30,
+   "loop": false
+  },
+  "handshake": {
+   "trial": "18_01",
+   "frames": 61,
+   "fps": 30,
+   "loop": false
+  },
+  "pick_up": {
+   "trial": "80_08",
+   "frames": 211,
+   "fps": 30,
+   "loop": false
+  },
+  "phone": {
+   "trial": "79_36",
+   "frames": 121,
+   "fps": 30,
+   "loop": false
+  },
+  "shrug": {
+   "trial": "111_25",
+   "frames": 64,
+   "fps": 30,
+   "loop": false
+  },
+  "drink": {
+   "trial": "13_09",
+   "frames": 246,
+   "fps": 30,
+   "loop": false
+  },
+  "sad": {
+   "trial": "79_71",
+   "frames": 261,
+   "fps": 30,
+   "loop": false
+  }
+ }
+}

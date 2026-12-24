@@ -1,0 +1,4 @@
+Motion data obtained from mocap.cs.cmu.edu (Carnegie Mellon University Graphics Lab).
+The database was created with funding from NSF EIA-0196217. BVH conversion by B. Hahne (cgspeed.com).
+Free to use, including inside commercial products; the motion data itself may not be resold,
+even in converted form.

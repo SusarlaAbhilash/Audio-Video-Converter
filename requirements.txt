@@ -1,0 +1,17 @@
+cryptography==51.0.1
+defusedxml==0.7.1
+espeakng-loader==0.2.4
+fastapi==0.168.4
+google-cloud-firestore==2.34.3
+google-cloud-storage==3.18.2
+httpx==0.29.0
+numpy==2.5.5
+onnxruntime==1.32.0
+opencv-python-headless==5.1.0.95
+pydantic==2.14.4
+pypdf==7.4.2
+python-docx==1.2.0
+python-multipart==0.0.37
+scipy==1.18.1
+soundfile==0.14.0
+uvicorn[standard]==0.58.0

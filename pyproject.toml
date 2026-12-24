@@ -1,0 +1,14 @@
+[project]
+name = "studiovoice"
+version = "2.0.0"
+requires-python = ">=3.13,<3.14"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["slow: long stress fixture", "blender: needs the bpy package"]
+
+[tool.ruff]
+line-length = 400
+
+[tool.ruff.lint]
+select = ["E9", "F"]
