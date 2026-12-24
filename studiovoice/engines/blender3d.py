@@ -11,7 +11,7 @@ from pathlib import Path
 from ..config import ROOT, settings
 from ..master import profile as P
 
-VERSION = 9                                                # bump to invalidate cached renders after visual changes
+VERSION = 10                                                # bump to invalidate cached renders after visual changes
 
 
 class RenderError(RuntimeError):

@@ -184,7 +184,7 @@ def build(spec):
     cam, P, A = place(shot, spec["aspect"], seconds, fps, actors, interior, spec.get("contain"), look == "2d")
     if look != "2d" and actors:
         light_subjects(k, actors, P[F // 2], tod, interior, spec.get("mood", "neutral"),
-                       shot.get("size") in ("wide", "establishing", "full"))
+                       shot.get("size") in ("wide", "establishing", "full"), shot.get("over"))
     wx = spec.get("weather", "")
     if "rain" in wx and not interior:
         rain(k, F, fps, 3)

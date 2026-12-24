@@ -115,16 +115,16 @@ def place(shot: dict, aspect: float, seconds: float, fps: int, actors: dict, int
     return ob, P, A
 
 
-def light_subjects(k, actors, cam_pos, tod, interior, mood="neutral", wide=False):
+def light_subjects(k, actors, cam_pos, tod, interior, mood="neutral", wide=False, over=None):
     """Three-point lighting that respects the time of day and keeps contrast cinematic."""
     warm, cool = (1, .80, .60), (.62, .78, 1)
     spec = {"DAY": (21, warm, .34, cool), "MORNING": (22, (1, .74, .48), .28, cool), "EVENING": (18, (1, .60, .32), .22, (.55, .60, 1)), "NIGHT": (15, (1, .70, .44), .16, (.42, .58, 1))}[tod]
     power, key, fill, fillc = spec
     if not interior:
-        power *= {"DAY": .7, "MORNING": .7, "EVENING": 1.1, "NIGHT": 1.35}[tod]
-    power *= 1.7 if wide else 1
+        power *= {"DAY": .26, "MORNING": .24, "EVENING": .8, "NIGHT": 1.35}[tod]       # the sun is the key by day; this only opens the shadows
+    power *= 1 if tod in ("DAY", "MORNING") and not interior else .62 if wide else 1
     fill *= {"tense": .5, "sad": .8, "happy": 1.7}.get(mood, 1)
-    for a in actors.values():
+    for name, a in actors.items():
         h = np.array(a.head_at(len(a.motion["bones"]) // 2)); c = cam_pos - h; c[2] = 0; c /= max(1e-6, np.linalg.norm(c))
         r = np.array([-c[1], c[0], 0]); s = 1 if a.facing <= 0 else -1
         share = 1 / max(1, len(actors)) ** .5
@@ -133,5 +133,7 @@ def light_subjects(k, actors, cam_pos, tod, interior, mood="neutral", wide=False
             l = k.light("AREA", p, e * share, col, size, h - [0, 0, .12]); l.data.spread = math.radians(110); l.visible_camera = False
         g = np.array([a.gaze[0], a.gaze[1], 0.0]); g /= max(1e-6, np.linalg.norm(g)); toward = g * .95 + c * .75; toward /= max(1e-6, np.linalg.norm(toward))
         soft(h + toward * 1.5 + [0, 0, .62], power, key, .85)      # key follows the eyeline, so faces are never lost
+        if name == over:                                    # we see only the back of this head: keep it a dark foreground shape
+            continue
         soft(h + c * 1.5 - r * s * .7 + [0, 0, .10], power * fill, fillc, 1.5)
         soft(h - c * 1.45 - r * s * .75 + [0, 0, .95], power * .95, fillc if tod != "DAY" else (1, .93, .84), .45)
