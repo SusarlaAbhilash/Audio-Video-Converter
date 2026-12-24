@@ -41,6 +41,8 @@ GPU=l4 ./deploy/gcp/deploy.sh        # or an L4 GPU worker in Singapore
 - With the GPU worker in Singapore and the bucket in Mumbai, media crosses regions and is billed as
   network traffic. For large films, use a Singapore bucket.
 
+Then test the live service from outside: `python tools/smoke_test.py https://ADDRESS you@example.com`.
+
 **Two one-time checks**
 
 1. Uploads over 24 MB go straight to the bucket. Allow your new address, keeping any existing rules:

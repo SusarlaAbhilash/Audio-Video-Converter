@@ -10,6 +10,7 @@ checked movie file.
 |---|---|
 | [docs/STATUS.md](docs/STATUS.md) | What works, how it was verified, what is limited or deferred |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Installing on one machine or on Google Cloud |
+| [docs/DEPLOYMENT_PLAN.md](docs/DEPLOYMENT_PLAN.md) | What going live would create and cost, for approval |
 | [docs/OPERATIONS.md](docs/OPERATIONS.md) | Costs, limits, recovery, key rotation, rollback |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How it is built and how to extend it |
 | [docs/AUDIT.md](docs/AUDIT.md) | Audit of version 1, feature by feature |

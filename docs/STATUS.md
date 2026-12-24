@@ -33,7 +33,7 @@ executed. "Stand-in" means an outside service was replaced by a fake that answer
 | AI Cinema (fal.ai LTX-2.5) | A provider key. A whole film passes with a stand-in provider. The model's own quality is unseen |
 | Sarvam voices and translation | A Sarvam key |
 | Firestore and Cloud Storage | A Google Cloud project |
-| `deploy/gcp/deploy.sh` | Checked for syntax only. Run it with `PLAN=1` first |
+| `deploy/gcp/deploy.sh` | Runs in print-only mode. Never run for real |
 | GPU rendering | No GPU was available. Speed and cost on an L4 are estimates |
 
 ## Known limits
@@ -53,7 +53,7 @@ executed. "Stand-in" means an outside service was replaced by a fake that answer
 
 | Item | Reason |
 |---|---|
-| Google Cloud deployment | Needs your approval and access. Nothing in the project was touched |
+| Google Cloud deployment | Needs your approval and access. See [DEPLOYMENT_PLAN.md](DEPLOYMENT_PLAN.md). Nothing in the project was touched |
 | HDR and DCP delivery | Outside this version |
 | Trained voice cloning and singing | Outside this version |
 | Joint editing by several people | The product is single-owner by design |
