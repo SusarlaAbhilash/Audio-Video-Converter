@@ -218,6 +218,13 @@ def plan(script: str, parsed: dict | None = None, pace="normal", narrate=False, 
         side = "left"
         for s in shots:                                     # one side of the line for the whole scene
             s["side"] = side
+            taken: set[str] = set()                         # two people never play the same take in step
+            for c in s["cast"]:
+                a = s["acts"].get(c)
+                if a and a["clip"] in taken and a["clip"] in ("idle", "idle_wait", "idle_shift", "talk_a", "talk_b", "argue_a", "argue_b", "argue_c"):
+                    a["clip"] = next((x for x in (("argue_b", "argue_c", "argue_a") if a["clip"].startswith("argue") else ("idle_shift", "idle_wait", "idle", "look_around")) if x not in taken), a["clip"])
+                if a:
+                    taken.add(a["clip"])
         shots[0]["transition"] = "fade_in" if n == 1 else (out[-1]["shots"][-1].get("transition_out") or "cut") if out else "cut"
         if shots[0]["transition"] in ("fade_out", "black"):
             shots[0]["transition"] = "fade_in"

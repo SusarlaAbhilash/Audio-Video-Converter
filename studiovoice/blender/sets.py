@@ -168,9 +168,9 @@ def table(k, x, y, sx=1.4, sy=.8, h=.75, m=None, rot=0.0):
 
 def sofa(k, x, y, rot=0.0, rgb=(.24, .11, .07), width=1.9):
     f = k.tex("sofa", rgb, tuple(c * 1.35 for c in rgb), 30, .85, bump=.12)
-    g = [k.box("base", (0, 0, .22), (width, .82, .26), f, .04), k.box("back", (0, .34, .56), (width, .20, .58), f, .07)]
+    g = [k.box("base", (0, .01, .22), (width - .06, .76, .25), f, .04), k.box("back", (0, .33, .56), (width - .10, .19, .58), f, .07)]
     for s in (-1, 1):
-        g.append(k.box("arm", (s * (width / 2 - .09), 0, .42), (.18, .82, .44), f, .06))
+        g.append(k.box("arm", (s * (width / 2 - .09), 0, .37), (.18, .84, .54), f, .06))
     n = 2 if width < 2.2 else 3
     for i in range(n):
         w = (width - .38) / n

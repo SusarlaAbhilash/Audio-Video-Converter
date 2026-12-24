@@ -524,6 +524,10 @@ def hair(body: Body, style: str, count: int, seed: int) -> tuple[np.ndarray, np.
         comb[:, 0] = sgn * .95; comb[:, 1] = .75; comb[:, 2] = -.35
         length = {"long": .46, "shoulder": .27}.get(style, .17) * rng.uniform(.88, 1.06, count)
         lift = np.full(count, .34)
+        if style in ("braid", "bun", "ponytail"):
+            temple = np.clip((np.abs(q[:, 0]) - .30) / .5, 0, 1) * np.clip((.35 - q[:, 1]) / .8, 0, 1)
+            comb[:, 0] *= 1 - .45 * temple; comb[:, 1] -= .30 * temple; comb[:, 2] -= .75 * temple
+            length = length * (1 + .25 * temple); lift = lift + .10 * temple
     pts = 14 if long else 8
     out = np.zeros((count, pts, 3)); out[:, 0] = root - nrm * .002
     clump = rng.normal(0, 1, (400, 3)); cid = rng.integers(0, 400, count)
@@ -591,9 +595,47 @@ def bun_strands(c, style, rng, body):
     taper = (1 - .55 * t)[None]
     y = y * taper + .012 + .035 * np.sin(t * 2.4)[None]
     z = -t[None] * L + 0 * x
+    if style == "braid":                                    # worn forward over the right shoulder, resting on the chest
+        path = braid_path(body, c)
+        seg = np.r_[0, np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))]
+        P = np.stack([np.interp(t * seg[-1], seg, path[:, i]) for i in range(3)], 1)
+        T = np.gradient(P, axis=0); T /= np.linalg.norm(T, axis=1, keepdims=True)
+        N = np.cross(T, [0, 1.0, 0.15]); N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-6)
+        M = np.cross(T, N)
+        w = t * seg[-1] * 46; thick = 1 - .5 * t ** 1.5
+        a = np.sin(w[None] + phase[:, None]) * .015 * thick; b = np.sin(2 * (w[None] + phase[:, None])) * .0085 * thick
+        o = (off * 1.15)[:, None] * thick[None, :, None]
+        return P[None] + a[..., None] * N[None] + b[..., None] * M[None] + o
     if style == "ponytail":
         off = off * 1.9
     return c + np.stack([x * taper, y, z], -1) + off[:, None] * taper[..., None]
+
+
+def braid_path(body: Body, start) -> np.ndarray:
+    """Nape, round the side of the neck, over the shoulder and down the front, measured on this character's own body."""
+    v = body.v[body.verts_of("body")]
+    dom = body.d["dominant"][body.verts_of("body")]
+    v = v[~np.isin(dom, [body.d["bone_id"][n] for n in [*ARMS, *FOREARMS, "Head", "LeftHand", "RightHand"]])]
+    x = -.088
+    near = v[(np.abs(v[:, 0] - x) < .022) & (v[:, 2] > start[2] - .25)]
+    top = near[near[:, 2].argmax()]
+
+    def front(px, z):
+        g = v[(np.abs(v[:, 0] - px) < .025) & (np.abs(v[:, 2] - z) < .025)]
+        return g[:, 1].min() if len(g) else top[1] - .06
+    pts = [start, [x * .62, start[1] - .012, (start[2] + top[2]) / 2 + .012], [x * .98, top[1] + .012, top[2] + .024]]
+    lo = 0.0
+    for i, z in enumerate(np.linspace(top[2] - .035, top[2] - .30, 9)):
+        px = x - .012 * math.sin(i / 8 * math.pi)
+        y = front(px, z) - .026 - .022 * min(1, i / 4)
+        lo = min(lo, y) if i else y                         # hangs from the fullest point instead of following every curve
+        pts.append([px, min(y, lo + .004), z])
+    pts = np.array(pts)
+    u = np.linspace(0, len(pts) - 1, 60)
+    path = np.stack([np.interp(u, np.arange(len(pts)), pts[:, i]) for i in range(3)], 1)
+    k = np.ones(9) / 9
+    pad = np.concatenate([np.repeat(path[:1], 4, 0), path, np.repeat(path[-1:], 4, 0)])
+    return np.stack([np.convolve(pad[:, i], k, "valid") for i in range(3)], 1)
 
 
 def face_strands(body: Body, kind: str, count: int, seed: int) -> np.ndarray:

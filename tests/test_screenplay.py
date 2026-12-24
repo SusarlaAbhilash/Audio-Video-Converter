@@ -93,3 +93,10 @@ def test_catalogues_match_the_renderer():
         assert f'"{k}": ' in text.split("BUILDERS = {")[1].split("}")[0]
     import json
     clips = json.load(open(parser.__file__.replace("studiovoice/screenplay/parser.py", "assets/mocap/index.json")))["clips"]; assert set(catalog.CLIPS) <= set(clips)
+
+
+def test_partners_do_not_move_in_step():
+    """Seen on screen: two people clasping hands and shifting weight in perfect unison."""
+    for s in director.plan(SCRIPT)["scenes"]:
+        for h in s["shots"]:
+            clips = [h["acts"][c]["clip"] for c in h["cast"] if c in h["acts"]]; assert len(clips) == len(set(clips)), clips
