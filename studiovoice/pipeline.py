@@ -262,6 +262,8 @@ def plan(job: dict, snap: dict):
         n = int(3.6 * fps); titles.append({"kind": "opening", "start": 0, "frames": n}); cur = n
     for k, (s, h) in enumerate(clips):
         at, lines = (.22 if h["dialogue"] else 0), {}
+        if h.get("clip") and h["dialogue"]:
+            at += (trims.get(h["id"]) or [0, 0])[0]          # trimming cuts the picture somebody else made, never our narration
         said = imported.spoken(h)
         for d in h["dialogue"]:
             if d["id"] in said:                              # spoken in the imported clip

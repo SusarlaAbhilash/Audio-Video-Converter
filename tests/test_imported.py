@@ -98,6 +98,11 @@ def test_silent_clip_under_our_voices(client, fakes, drain, tmp_path):
     m = put(client, p, clip(tmp_path / "tiny.mp4", .6, sound=False)); use(client, p, h["id"], {"media": m["id"]}); j = go(client, p); drain(); d = client.get(f"/api/jobs/{j}").json(); assert d["status"] == "failed" and "tiny.mp4" in d["error"] and "longer clip" in d["error"]
 
 
+def test_trimming_a_clip_does_not_cut_or_move_the_narration(client, fakes, drain, tmp_path):
+    p = film(client, "EXT. BEACH - EVENING\n\nNARRATOR (V.O.)\nThe sea was silent that evening.\n\nMEENA\nThe boats are late tonight.\n"); h = next(h for h in shots(p) if any(d["speaker"] == "NARRATOR" for d in h["dialogue"])); m = put(client, p, clip(tmp_path / "n.mp4", 10)); assert use(client, p, h["id"], {"media": m["id"]}).status_code == 200
+    client.put(f"/api/projects/{p['id']}", json={"translations": {"te": {"The sea was silent that evening.": "సముద్రం", "The boats are late tonight.": "పడవలు"}}, "edit": {"opening_title": "", "trims": {h["id"]: [1.3, 0]}}}); j = go(client, p); drain(); _, _, _, plan = made(client, p, j); c = next(x for x in plan["clips"] if x["shot"] == h["id"]); own = [d["id"] for d in h["dialogue"] if d["speaker"] == "NARRATOR"]; assert c["lines"][own[0]]["at"] - c["in"] / plan["fps"] == pytest.approx(.22, abs=.05)
+
+
 def test_a_film_made_only_of_clips_needs_no_paid_key(client, fakes, drain, tmp_path):
     p = film(client); client.put(f"/api/projects/{p['id']}", json={"translations": TR, "edit": {"opening_title": ""}}); m = put(client, p, clip(tmp_path / "c.mov", 4)); hs = shots(p); body = {"kind": "movie", "options": {"look": "ai", "quality": "draft", "aspects": ["16:9"]}}
     for h in hs[:-1]:
